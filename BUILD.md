@@ -55,7 +55,7 @@ naion 的 Go 实现在 `cgl` 仓库的 `naion/` 目录，Python 实现在 `cpl` 
 `cpl/naion/test/csm_test.py`，它用 `--c-dir` 和 `--go-dir`（或环境变量 `NAION_C_DIR`、`NAION_GO_DIR`）
 指定这两个目录，默认取同级的仓库。
 
-## 三平台构建
+## 各平台构建
 
 > 约定：每台机器只验证当前平台的结果。Windows 跑 cl/gcc，Linux 跑 musl-gcc。
 
@@ -118,6 +118,31 @@ docker run --rm -v /mnt/c/home/src/icntg/ccl:/work -w /work ccl-musl sh -c '
 
 构建产物 `cpl_test` 是**完全静态**的 musl 二进制（`nm | grep " U "` 为 0，
 `ldd` 仅报告 `ld-musl-x86_64.so.1`）。
+
+### 4. Windows XP（`v141_xp` 工具集）
+
+C 层和 C++ 层都支持 Windows XP SP3。要得到能在 XP 上运行的程序，你需要使用 `v141_xp` 工具集。
+这个工具集使用 v141 编译器、Windows 7.1A SDK 和静态运行库。它只能和 Visual Studio 生成器一起使用。
+下面的命令使用 Visual Studio 2022 的生成器名称。如果你使用其他版本的 Visual Studio，请填写对应的名称。
+
+```bat
+cmake -S . -B build_xp -G "Visual Studio 17 2022" -A Win32 -T v141_xp ^
+    -DCMAKE_CXX_FLAGS="/EHsc /DDOCTEST_CONFIG_NO_WINDOWS_SEH"
+cmake --build build_xp --config Release
+```
+
+这两个编译选项是给测试程序 `cpl_test` 用的，原因如下：
+
+- `DOCTEST_CONFIG_NO_WINDOWS_SEH`：doctest 的“致命错误处理”功能会调用系统函数
+  `SetThreadStackGuarantee`。32 位的 Windows XP 没有这个函数，所以测试程序在 XP 上无法启动。
+  这个开关关闭该功能，库的代码不受影响。
+- `/EHsc`：你在命令行上给出 `CMAKE_CXX_FLAGS` 时，会覆盖 CMake 的默认值，而默认值里包含 `/EHsc`。
+  doctest 需要异常处理，所以你要把它写回来。
+
+可执行文件在 `build_xp\c\Release\` 和 `build_xp\cpp\Release\` 下。
+
+第 1 节的方法只更换了编译器程序的路径。它没有应用 `v141_xp` 工具集的属性，所以生成的程序要求
+子系统版本 6.0。Windows XP 只支持 5.1，所以这样的程序在 XP 上无法启动。
 
 ## 用 CTest 跑
 
