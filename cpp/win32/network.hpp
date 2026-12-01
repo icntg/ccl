@@ -331,7 +331,7 @@ namespace cpl {
                     auto *pc = b64enc.data() + 2;
                     char *p{};
                     memmove(&p, &pc, sizeof(PVOID));
-                    Codec$$$UrlSafeBase64Encode(enc.data(), enc.length(), p);
+                    Codec$$$UrlSafeBase64Encode(p, enc.data(), enc.length());
                     while (!*p) {
                         b64enc.push_back(*p);
                         p++;
@@ -356,7 +356,7 @@ namespace cpl {
     }
 
     // ========================================================================
-    // cpl::sys::network::wrapper::UDPSend — provider-injectable encrypted UDP
+    // cpl::sys::network::wrapper::UDPSend - provider-injectable encrypted UDP
     //
     // Unlike the legacy cpl::win32::network::wrapper::SendTo which hard-codes
     // the RC4-based Win32Crypto, UDPSend takes a cpl::crypto::stl::ISync *
@@ -369,7 +369,7 @@ namespace cpl {
     namespace sys {
         namespace network {
             namespace wrapper {
-                // UDPSend — provider-injectable encrypted UDP send.
+                // UDPSend - provider-injectable encrypted UDP send.
                 //
                 // Unlike the legacy cpl::win32::network::wrapper::SendTo (which
                 // hard-codes the RC4-based Win32Crypto), UDPSend takes a

@@ -43,7 +43,7 @@ namespace cpl {
                 std::string out{};
                 try {
                     out.resize(size * 2);
-                    Codec$$$HexEncode(in, size, &out[0], 1);
+                    Codec$$$HexEncode(&out[0], in, size, 1);
                 } catch (...) {
                     return cpl::Err(cpl::Error(cpl::Error::OutOfMemory, CPL_FILE_AND_LINE));
                 }
@@ -65,7 +65,7 @@ namespace cpl {
                 Stream out{};
                 out.resize(n / 2);
                 size_t errorPos = 0;
-                if (0 != Codec$$$HexDecode(in, n, out.data(), &errorPos)) {
+                if (0 != Codec$$$HexDecode(out.data(), &errorPos, in, n)) {
                     return Err(cpl::Error(cpl::Error::InvalidArgument, "[X] UnHexlify invalid character" CPL_FILE_AND_LINE));
                 }
                 return out;
@@ -91,8 +91,10 @@ namespace cpl {
                     return cpl::Err(cpl::Error(cpl::Error::NullPointer, CPL_FILE_AND_LINE));
                 }
                 std::string out{};
-                out.resize(static_cast<size_t>(Codec$$$Base64EncodedSize(size, flags)));
-                Codec$$$Base64Encode(in, size, &out[0], flags);
+                size_t length = 0;
+                Codec$$$Base64EncodedSize(&length, size, flags);
+                out.resize(length);
+                Codec$$$Base64Encode(&out[0], in, size, flags);
                 return out;
             }
 
@@ -104,10 +106,10 @@ namespace cpl {
                 size_t outSize = 0;
                 size_t errorPos = inLen;
                 // An empty text has no length of encoded text.
-                const int32_t r = 0 == inLen ? EINVAL
-                                        : Codec$$$Base64Decode(in, inLen, out.data(), out.size(), &outSize, flags, &errorPos);
+                const int32_t r = 0 == inLen ? CODEC_ERROR_LENGTH
+                                        : Codec$$$Base64Decode(out.data(), &outSize, &errorPos, in, inLen, out.size(), flags);
                 if (0 != r) {
-                    Result<std::string> es = (EINVAL == r)
+                    Result<std::string> es = (CODEC_ERROR_LENGTH == r)
                             ? cpl::strings::Format(
                                 "[X] Base64Decode length[%lu] error" CPL_FILE_AND_LINE,
                                 static_cast<uint32_t>(inLen)
@@ -221,7 +223,7 @@ namespace cpl {
          * LEB128 (Little-Endian Base 128) unsigned varint codec.
          *
          * Unlike Length's UTF-8 style variable-length encoding: the low 7 bits of each byte are payload, the top
-         * bit (0x80) is the continuation bit — set means more bytes follow. Little-endian: low bits first.
+         * bit (0x80) is the continuation bit - set means more bytes follow. Little-endian: low bits first.
          *
          * Value range [0, 1<<63), at most 9 bytes. Used for the length field of dispatchwire TLV
          * (modeled on the multi-byte encoding idea of dhcp packet extension).
@@ -253,7 +255,7 @@ namespace cpl {
                 } while (v != 0u);
                 // LEB128 encoding of a uint64 takes at most 10 bytes (a 63-bit payload needs 9; the 10th byte holds only the top bit);
                 // but this implementation limits the value range to [0, 1<<63), so at most 9 bytes. If a negative value bypassed the check above
-                // and kept v non-zero for more than 9 loop iterations — this cannot happen in theory (value<0 is already rejected).
+                // and kept v non-zero for more than 9 loop iterations - this cannot happen in theory (value<0 is already rejected).
                 Ok(out)
             }
 
@@ -278,7 +280,7 @@ namespace cpl {
                         return std::tuple<int64_t, uint8_t>{static_cast<int64_t>(result), nBytes};
                     }
                 }
-                // The stream ended with the continuation bit still set → truncated
+                // The stream ended with the continuation bit still set -> truncated
                 return cpl::Err(cpl::Error(cpl::Error::OutOfRange,
                                            "LEB128 truncated (continuation bit set at end)" CPL_FILE_AND_LINE));
             }

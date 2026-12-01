@@ -38,8 +38,10 @@ namespace cpl {
             inline std::string EncodeText(const Stream &bytes, const bool url) {
                 std::string out{};
                 if (!bytes.empty()) {
-                    out.resize(static_cast<size_t>(Codec$$$Base64EncodedSize(bytes.size(), Flags(url))));
-                    Codec$$$Base64Encode(bytes.data(), bytes.size(), &out[0], Flags(url));
+                    size_t length = 0;
+                    Codec$$$Base64EncodedSize(&length, bytes.size(), Flags(url));
+                    out.resize(length);
+                    Codec$$$Base64Encode(&out[0], bytes.data(), bytes.size(), Flags(url));
                 }
                 return out;
             }
@@ -48,8 +50,8 @@ namespace cpl {
             inline bool DecodeText(const std::string &text, const bool url, Stream &out) {
                 out.resize(text.size() / 4 * 3 + (text.size() % 4 == 2 ? 1 : text.size() % 4 == 3 ? 2 : 0));
                 size_t size = 0;
-                const int32_t r = Codec$$$Base64Decode(text.data(), text.size(), out.data(), out.size(), &size,
-                                                       CODEC_BASE64_STRICT | Flags(url), nullptr);
+                const int32_t r = Codec$$$Base64Decode(out.data(), &size, nullptr, text.data(), text.size(), out.size(),
+                                                       CODEC_BASE64_STRICT | Flags(url));
                 if (0 != r) {
                     return false;
                 }
