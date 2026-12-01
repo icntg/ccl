@@ -48,15 +48,16 @@ ctest --test-dir build --output-on-failure
 | 路径 | 内容 |
 |---|---|
 | `c/` | C 层，可单独构建 |
-| `c/naion/` | `naion.h`、`naion.c`（唯一的实现单元）、`PROTOCOL.md`、Python 实现和 C 测试 |
+| `c/naion/` | `naion.h`、`naion.c`（唯一的实现单元）、`PROTOCOL.md` 和 C 测试 |
 | `cpp/` | C++ 层：`base.hpp`、`strings.hpp`、`crypto.hpp`、`net.hpp`、`plugins.hpp` 等，`win32/`、`posix/`、`utility/` |
 | `cpp/naion/` | naion、base64、cert、der、pem 的 C++ 头文件 |
 
 使用 C++ 层的工程要带上 C 层：C++ 层没有需要编译的 `.cpp`，把 `c/CMakeLists.txt` 里 `ccl_c` 的源文件
 编进目标，或 `add_subdirectory` 之后链接 `ccl_c`。
 
-naion 的 Go 实现在 `cgl` 仓库的 `naion/` 目录。`c/naion/python/test/csm_test.py` 的跨语言测试用
-`--go-dir`（或环境变量 `NAION_GO_DIR`）指定它，默认取同级的 `cgl/naion`。
+naion 的 Go 实现在 `cgl` 仓库的 `naion/` 目录，Python 实现在 `cpl` 仓库的 `naion/` 目录。跨语言测试是
+`cpl/naion/test/csm_test.py`，它用 `--c-dir` 和 `--go-dir`（或环境变量 `NAION_C_DIR`、`NAION_GO_DIR`）
+指定这两个目录，默认取同级的仓库。
 
 ## 三平台构建
 

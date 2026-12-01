@@ -3,8 +3,8 @@
 本文档描述以下实现共同遵循的运行时包协议：
 
 - `naion.h`（CSM + CSM-CA，原 `csm.h` 已合并入 naion）
-- `csm.py`
-- `csm.go`
+- `naion.py`（Python，在 `cpl` 仓库的 `naion/` 目录）
+- `naion.go`（Go，在 `cgl` 仓库的 `naion/` 目录）
 
 CSM 是一个小型客户端/服务端安全通信层。它只负责身份绑定、包加密、包签名，以及基础的请求/响应密钥发现。协议版本、时间戳、重放拒绝、消息类型、应用层 flags 等更高层元数据，应该放在 CSM 之上的应用 payload 中处理。
 

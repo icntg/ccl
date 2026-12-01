@@ -8,7 +8,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **CSM** (Client-Server Model) is a secure messaging layer built on naion, providing identity-bound, encrypted, signed packets for client/server communication over UDP (max 1024-byte datagrams). CSM and its CA-handshake variant (CSM-CA) now live **inside** `naion.h` as Layer 3 and Layer 4.
 
-This directory is `c/naion` of the `icntg/ccl` repository, its C layer. The C++ headers over naion are `cpp/naion` of the same repository; the Go implementation is the `naion` module of the `icntg/cgl` repository.
+This directory is `c/naion` of the `icntg/ccl` repository, its C layer. The C++ headers over naion are `cpp/naion` of the same repository; the Go implementation is the `naion` module of the `icntg/cgl` repository, and the Python implementation is the `naion` directory of the `icntg/cpl` repository.
 
 ## Build & Usage
 
@@ -144,7 +144,7 @@ Internal helpers use `_naion_` / `naion_csm_internal_` prefixes and are `static`
 
 The CSM protocol has implementations in three languages that must remain compatible:
 - `naion.h` (C — this repo)
-- `python/naion.py` (Python)
+- the `naion` directory of the `icntg/cpl` repository (Python)
 - the `naion` module of the `icntg/cgl` repository (Go)
 
 All three must maintain identical packet layout, nonce mode semantics and nonce derivation, AEAD associated data, detached signature coverage, and UDP size budget. All three must reproduce the test vectors in PROTOCOL.md. Changes to the protocol must be reflected across all implementations.

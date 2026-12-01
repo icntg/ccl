@@ -68,9 +68,3 @@ build-clangd/
 .claude/
 .vscode/
 .idea/
-
-# Python
-venv/
-.venv/
-*.pyc
-__pycache__/
