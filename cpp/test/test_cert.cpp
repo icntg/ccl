@@ -10,9 +10,9 @@
 #include "../vendor/doctest/doctest.hpp"
 #include "../base.hpp"
 #include "../crypto.hpp"
-#include "../naion/cpp/naion.hpp"
-#include "../naion/cpp/der.hpp"
-#include "../naion/cpp/cert.hpp"
+#include "../naion/naion.hpp"
+#include "../naion/der.hpp"
+#include "../naion/cert.hpp"
 
 #include <algorithm>
 #include <cstddef>

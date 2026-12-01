@@ -1,6 +1,7 @@
 import argparse
 import base64
 import json
+import os
 import subprocess
 import sys
 import time
@@ -16,14 +17,16 @@ DEFAULT_VCVARS_PATH = r"C:\Program Files\Microsoft Visual Studio\18\Community\VC
 
 MODULE_ROOT = Path(__file__).resolve().parents[1]  # python/ (where naion.py lives)
 TEST_ROOT = Path(__file__).resolve().parent        # python/test/
-NAION_ROOT = Path(__file__).resolve().parents[2]   # naion/ (repo root)
+NAION_ROOT = Path(__file__).resolve().parents[2]   # naion/ (c/naion in the ccl repository)
 BIN_ROOT = TEST_ROOT / "bin"
 PYTHON_PEER_SCRIPT = Path(__file__).resolve()
 GO_PEER_EXE = BIN_ROOT / "go_peer.exe"
 C_PEER_EXE = BIN_ROOT / "c_peer.exe"
-# C and Go peers live outside python/ (under naion/test and naion/go/test):
+# The C peer lives under naion/test. The Go module is a separate repository (the naion/
+# directory of cgl): --go-dir names its directory, NAION_GO_DIR overrides the default of
+# the sibling checkout.
 C_PEER_SOURCE = NAION_ROOT / "test" / "c_peer.c"
-GO_PEER_SOURCE = NAION_ROOT / "go" / "test" / "go_peer" / "main.go"
+DEFAULT_GO_DIR = Path(os.environ.get("NAION_GO_DIR") or NAION_ROOT.parents[2] / "cgl" / "naion")
 
 if str(MODULE_ROOT) not in sys.path:
     sys.path.insert(0, str(MODULE_ROOT))
@@ -57,12 +60,12 @@ def run_process(command: list[str], cwd: Path | None = None) -> subprocess.Compl
     )
 
 
-def build_go_peer(go_exe: str) -> None:
+def build_go_peer(go_exe: str, go_dir: Path) -> None:
     BIN_ROOT.mkdir(parents=True, exist_ok=True)
-    # Go module now lives under naion/go/; build the go_peer from there so the
-    # "naion" package resolves. "./test/go_peer" is relative to go/.
+    # go_dir is the root of the Go module; build the go_peer from there so the
+    # "naion" package resolves. "./test/go_peer" is relative to go_dir.
     run_process([go_exe, "build", "-o", str(GO_PEER_EXE), "./test/go_peer"],
-                cwd=str(NAION_ROOT / "go"))
+                cwd=go_dir)
 
 
 def build_c_peer(cl_path: str, vcvars_path: str) -> None:
@@ -244,7 +247,7 @@ def nonce_mode_name(nonce_mode: int) -> str:
 
 
 def build_peers(args: argparse.Namespace) -> list[Peer]:
-    build_go_peer(args.go)
+    build_go_peer(args.go, Path(args.go_dir))
     build_c_peer(args.cl_path, args.vcvars_path)
 
     return [
@@ -571,6 +574,9 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument("--server-seed", default=TEST_SERVER_SEED_HEX)
     run_parser.add_argument("--sizes", default=",".join(str(size) for size in DEFAULT_SIZES))
     run_parser.add_argument("--go", default="go")
+    run_parser.add_argument("--go-dir", default=str(DEFAULT_GO_DIR),
+                            help="directory of the Go naion module (naion/ of the cgl repository); "
+                                 "the NAION_GO_DIR environment variable overrides the default")
     run_parser.add_argument("--cl-path", default=DEFAULT_CL_PATH)
     run_parser.add_argument("--vcvars-path", default=DEFAULT_VCVARS_PATH)
     run_parser.add_argument("--repeat", default="100")

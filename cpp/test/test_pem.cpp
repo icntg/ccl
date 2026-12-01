@@ -4,7 +4,7 @@
 // real file has (CRLF, prose around the block) but no other body than canonical base64.
 #include "../vendor/doctest/doctest.hpp"
 #include "../base.hpp"
-#include "../naion/cpp/pem.hpp"
+#include "../naion/pem.hpp"
 
 #include <cstdint>
 #include <string>

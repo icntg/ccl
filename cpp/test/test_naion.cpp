@@ -1,5 +1,5 @@
 #include "../vendor/doctest/doctest.hpp"
-#include "../naion/cpp/naion.hpp"
+#include "../naion/naion.hpp"
 
 #include <algorithm>
 

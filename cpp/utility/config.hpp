@@ -51,8 +51,8 @@
 #include <vector>
 
 #include "../base.hpp"
-#include "../naion/cpp/base64.hpp"
-#include "../naion/cpp/cert.hpp"
+#include "../naion/base64.hpp"
+#include "../naion/cert.hpp"
 #include "../vendor/nlohmann/json/json.hpp"
 
 namespace cpl {

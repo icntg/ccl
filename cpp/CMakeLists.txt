@@ -46,7 +46,7 @@ set(CPL_TEST_SOURCES
 )
 
 # Implementation TU of the naion single-header library (STB style: exactly one TU defines NAION_IMPLEMENTATION).
-set(NAION_IMPL_SOURCE naion/naion_impl.cpp)
+set(NAION_IMPL_SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/../c/naion/naion.c)
 
 # ── POSIX-specific tests ──────────────────────────────────────────────────
 # posix/network.hpp needs POSIX sockets, which the toolset of the Windows client does not have.

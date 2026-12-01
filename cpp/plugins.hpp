@@ -9,7 +9,7 @@
 #include <vector>
 
 #include "base.hpp"
-#include "naion/cpp/naion.hpp"
+#include "naion/naion.hpp"
 #include "strings.hpp"
 #include "vendor/nlohmann/json/json.hpp"
 

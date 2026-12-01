@@ -47,7 +47,7 @@
 
 #include "../base.hpp" // the single authoritative base header
 #include "../crypto.hpp" // cpl::crypto::impl::sha256 (host fingerprint)
-#include "../naion/cpp/naion.hpp" // cpl::naion::RandomBytesBuf (system randomness)
+#include "../naion/naion.hpp" // cpl::naion::RandomBytesBuf (system randomness)
 
 #include <algorithm>
 #include <cstdio>

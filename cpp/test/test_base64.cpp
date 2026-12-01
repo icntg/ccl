@@ -6,7 +6,7 @@
 #include "../vendor/doctest/doctest.hpp"
 #include "../base.hpp"
 #include "../strings.hpp"
-#include "../naion/cpp/base64.hpp"
+#include "../naion/base64.hpp"
 
 #include <cstdint>
 #include <string>

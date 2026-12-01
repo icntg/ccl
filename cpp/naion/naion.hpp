@@ -6,10 +6,10 @@
 #include <cstring>
 #include <memory>
 
-#include "../../base.hpp"
-#include "../../strings.hpp"
-#include "../../crypto.hpp"
-#include "../naion.h"
+#include "../base.hpp"
+#include "../strings.hpp"
+#include "../crypto.hpp"
+#include "../../c/naion/naion.h"
 
 namespace cpl {
     namespace naion {

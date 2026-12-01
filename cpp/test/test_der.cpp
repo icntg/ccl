@@ -6,7 +6,7 @@
 // seconds, Unix seconds -> text) must invert each other.
 #include "../vendor/doctest/doctest.hpp"
 #include "../base.hpp"
-#include "../naion/cpp/der.hpp"
+#include "../naion/der.hpp"
 
 #include <cstdint>
 #include <cstring>

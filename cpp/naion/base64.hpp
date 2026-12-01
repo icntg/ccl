@@ -22,7 +22,7 @@
 #include <cstdint>
 #include <string>
 
-#include "../../base.hpp"
+#include "../base.hpp"
 
 namespace cpl {
     namespace base64 {

@@ -6,7 +6,7 @@
 #define NAION_IMPLEMENTATION
 #endif
 #endif
-#include "../naion/naion.h"
+#include "../../c/naion/naion.h"
 #include <array>
 #include <vector>
 #include <cstring>

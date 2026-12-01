@@ -7,8 +7,8 @@
 // serial, config) are checked by PolicyConfig, the IConfig of these tests.
 #include "../vendor/doctest/doctest.hpp"
 #include "../base.hpp"
-#include "../naion/cpp/naion.hpp"
-#include "../naion/cpp/cert.hpp"
+#include "../naion/naion.hpp"
+#include "../naion/cert.hpp"
 #include "../utility/config.hpp"
 #include "../vendor/nlohmann/json/json.hpp"
 

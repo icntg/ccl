@@ -46,7 +46,7 @@
 #include <string>
 #include <vector>
 
-#include "../../base.hpp"
+#include "../base.hpp"
 #include "der.hpp"
 #include "pem.hpp"
 #include "naion.hpp"

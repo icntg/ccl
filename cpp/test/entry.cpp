@@ -10,7 +10,7 @@
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include "../vendor/doctest/doctest.hpp"
 
-#include "../naion/cpp/naion.hpp"
+#include "../naion/naion.hpp"
 
 #if defined(_WIN32) && defined(CPL_BUILD_WIN32_TESTS)
 #include "../win32/api.hpp"
