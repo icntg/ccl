@@ -3,7 +3,7 @@
 
 CuSuite* TestUtilityCryptoSuite();
 
-static void RunAllTests(void) {
+static int RunAllTests(void) {
     CuString *output = CuStringNew();
     CuSuite* suite = CuSuiteNew();
 
@@ -13,8 +13,9 @@ static void RunAllTests(void) {
     CuSuiteSummary(suite, output);
     CuSuiteDetails(suite, output);
     printf("%s\n", output->buffer);
+    return suite->failCount;
 }
 
 int main(void) {
-    RunAllTests();
+    return RunAllTests();
 }

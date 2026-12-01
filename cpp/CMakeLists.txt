@@ -1,27 +1,18 @@
-cmake_minimum_required(VERSION 3.24)
-
-# Export the compilation database for the clangd/Serena code index.
-# Note: only effective with the Makefile/Ninja generators; VS generators ignore it.
-# Must be set before project() so that it takes effect on the first configure.
-set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
-
-project(cpl C CXX)
+# cpp/ — the C++ layer on top of the C layer. Add this directory from the CMakeLists.txt
+# of the repository root: the targets link the C library ccl_c built from c/, and the
+# headers include the C headers through relative paths (../../c/...).
 
 # ── Language standard ─────────────────────────────────────────────────────
-# C++17: base.hpp uses inline variables (gDebug / exLoggerFunc), which C++11 lacks.
-# C11  : naion.h is portable C; C11 has better compatibility.
+# C++11: the library stays within C++11 (no inline variables; gDebug / exLoggerFunc are
+# exposed through inline accessors).
 set(CMAKE_CXX_STANDARD 11)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
-set(CMAKE_C_STANDARD 11)
-set(CMAKE_C_STANDARD_REQUIRED ON)
 
 # ── Compilation options ───────────────────────────────────────────────────
 if(MSVC)
-    # Sources use utf-8 throughout; disable the unsafe-CRT warnings and the min/max macros.
+    # Sources use utf-8 throughout; disable the unsafe-CRT warnings.
     add_compile_options(/utf-8 /D_CRT_SECURE_NO_WARNINGS /D_WINSOCK_DEPRECATED_NO_WARNINGS)
-    # Statically link the CRT for single-file distribution and XP compatibility.
-    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 else()
     add_compile_options(-Wall -Wextra -Wno-unused-parameter)
 endif()
@@ -44,9 +35,6 @@ set(CPL_TEST_SOURCES
     test/test_config.cpp
     test/test_warnwire.cpp
 )
-
-# Implementation TU of the naion single-header library (STB style: exactly one TU defines NAION_IMPLEMENTATION).
-set(NAION_IMPL_SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/../c/naion/naion.c)
 
 # ── POSIX-specific tests ──────────────────────────────────────────────────
 # posix/network.hpp needs POSIX sockets, which the toolset of the Windows client does not have.
@@ -85,25 +73,28 @@ if(CPL_BUILD_WIN32_TESTS AND WIN32)
         test/test_session_multi.cpp)
 endif()
 
-# ── Build the executable ──────────────────────────────────────────────────
-add_executable(cpl_test ${CPL_TEST_SOURCES} ${NAION_IMPL_SOURCE})
+# ── Build the executables ─────────────────────────────────────────────────
+# naion is a single-header library whose one implementation unit (c/naion/naion.c) is part of ccl_c.
+add_executable(cpl_test ${CPL_TEST_SOURCES})
 target_include_directories(cpl_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(cpl_test PRIVATE ccl_c)
 
 # ── The certificate demo ──────────────────────────────────────────────────
 # A stand-alone program that runs the certificate and configuration flow end to
 # end: a self-signed root, an intermediate issued by it, the chain and a signed
 # configuration token, written as PEM and jwt files into the working directory.
-add_executable(cert_demo demo/cert_demo.cpp ${NAION_IMPL_SOURCE})
+add_executable(cert_demo demo/cert_demo.cpp)
 target_include_directories(cert_demo PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(cert_demo PRIVATE ccl_c)
 
 if(WIN32)
     # Import libraries linked by the win32 layer (advapi32/psapi/userenv ship with the SDK).
     # Note: ws2_32 etc. are loaded dynamically via LoadLibrary through cpl::sys::api, not linked statically.
-    target_link_libraries(cpl_test PRIVATE advapi32 psapi userenv)
+    target_link_libraries(cpl_test PRIVATE psapi userenv)
 endif()
-
-set(CMAKE_VERBOSE_MAKEFILE ON)
 
 # ── CTest ─────────────────────────────────────────────────────────────────
 enable_testing()
 add_test(NAME cpl_test COMMAND cpl_test)
+# The demo exits with a non-zero code when a step fails.
+add_test(NAME cert_demo COMMAND cert_demo)

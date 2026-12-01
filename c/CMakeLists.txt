@@ -1,20 +1,61 @@
 cmake_minimum_required(VERSION 3.24)
-project(ccl)
+project(ccl_c C)
 
-set(CMAKE_CXX_STANDARD 11)
-set(CMAKE_C_STANDARD 90)
+# ── Language standard ─────────────────────────────────────────────────────
+# C11: naion.h and the crypto layer use C99 declarations and types.
+# The GNU extensions stay on: on Linux naion.h falls back to syscall(), which the
+# strict ISO modes do not declare.
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
 
-# 设置源文件使用utf8，输出文件使用gbk。使用vs2013后，不支持这两个参数。故所有源文件编码均改为gbk。
-# 新版本的vs可使用utf-8源码。
-#add_compile_options("$<$<CXX_COMPILER_ID:MSVC>:/source-charset:utf-8>")
-#add_compile_options("$<$<CXX_COMPILER_ID:MSVC>:/execution-charset:gbk>")
+# ── Compilation options ───────────────────────────────────────────────────
+if(MSVC)
+    # Sources are utf-8 throughout; disable the unsafe-CRT warnings.
+    add_compile_options(/utf-8 /D_CRT_SECURE_NO_WARNINGS)
+else()
+    add_compile_options(-Wall -Wextra -Wno-unused-parameter)
+endif()
 
-# 遍历所有源码文件
-#file(GLOB_RECURSE CCL "test/*.c" "test/*.h" "utility/*.c" "utility/*.h" "vendor/*.c" "vendor/*.h")
-file(GLOB_RECURSE CCL "*.c" "*.h")
-file(GLOB_RECURSE CCL_EXCLUDE "cmake*/*.c" "cmake*/*.h")
-list(REMOVE_ITEM CCL ${CCL_EXCLUDE})
+set(CMAKE_VERBOSE_MAKEFILE ON)
 
-set(CMAKE_VERBOSE_MAKEFILE on)
+# ── The library ───────────────────────────────────────────────────────────
+# ccl_c is the whole C layer: the crypto block codec with its primitives (hash, rc4),
+# the codecs, naion, and the vendored cJSON and log.c.
+# naion/naion.c is the single translation unit that defines NAION_IMPLEMENTATION
+# (naion.h is a single-header library); the C++ layer links against it through ccl_c.
+add_library(ccl_c STATIC
+    utility/crypto/crypto.c
+    vendor/buffer/buffer.c
+    vendor/codec/base64.c
+    vendor/crypto/rc4/rc4.c
+    vendor/hash/hmac.c
+    vendor/hash/sha256.c
+    vendor/logger/log.c
+    vendor/cjson/cjson.c
+    naion/naion.c
+)
+target_include_directories(ccl_c PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+if(WIN32)
+    # The system random provider of naion (CryptGenRandom).
+    target_link_libraries(ccl_c PUBLIC advapi32)
+endif()
 
-add_executable(ccl_test ${CCL})
+# ── Tests ─────────────────────────────────────────────────────────────────
+enable_testing()
+
+# ccl_test: the unit tests of the crypto layer (cutest). It exits with the number of failed tests.
+add_executable(ccl_test
+    test/entry.c
+    test/test_crypto.c
+    test/cutest/cutest.c
+)
+target_link_libraries(ccl_test PRIVATE ccl_c)
+add_test(NAME ccl_test COMMAND ccl_test)
+
+# naion_test: the zero-dependency harness of naion. It defines NAION_IMPLEMENTATION itself.
+add_executable(naion_test naion/test/test.c)
+target_include_directories(naion_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/naion)
+if(WIN32)
+    target_link_libraries(naion_test PRIVATE advapi32)
+endif()
+add_test(NAME naion_test COMMAND naion_test)
