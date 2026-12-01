@@ -22,6 +22,7 @@
 // The primitives are implemented once, in the C layer; the classes below keep the C++ interface on top of it.
 #include "../../c/vendor/hash/hmac.h"
 #include "../../c/vendor/crypto/rc4/rc4.h"
+#include "../../c/utility/crypto/crypto.h"
 
 #ifdef _MSC_VER
 #   pragma warning(push)
@@ -412,8 +413,8 @@ namespace cpl {
                 return instance.Summary(out, outSize);
             }
 
-            // Not tested yet.
-            // Uses RC4 and HMAC-SHA256.
+            // Uses RC4 and HMAC-SHA256. The packet and the keys are those of the C implementation
+            // (Crypto$$$Encrypt / Crypto$$$Decrypt): signE, signL, nonce, length, encrypted.
             class Crypto_RC4_HMAC256 final : public cpl::crypto::ISync {
             protected:
                 IRandom *randomProvider{};
@@ -440,349 +441,75 @@ namespace cpl {
                     if (nullptr == inBuffer || nullptr == outBuffer) {
                         return cpl::Err(cpl::Error(cpl::Error::NullPointer, CPL_FILE_AND_LINE));
                     }
+                    if (inSize == 0) {
+                        return cpl::Err(cpl::Error(cpl::Error::NullPointer, CPL_FILE_AND_LINE));
+                    }
                     // struct: signE, signL, nonce, length, encrypted
-                    Stream encKey{}, signKey{};
-                    Stream signL{}; // hmac from nonce to length
-                    Stream signE{}; // hmac from signL to end
+                    constexpr size_t headerSize = SIGN_E_BYTES_LENGTH + SIGN_L_BYTES_LENGTH + NONCE_BYTES_LENGTH;
                     Stream nonce{};
-                    Stream length{};
-                    Stream encrypted{};
-                    // make nonce
+                    nonce.resize(NONCE_BYTES_LENGTH);
                     {
-                        nonce.resize(NONCE_BYTES_LENGTH);
                         const auto r = this->randomProvider->Rand(nonce.data(), nonce.size());
                         if (!r) {
                             return r;
                         }
                     }
-                    // make keys
-                    {
-                        size_t size = SHA256::SHA256_BYTES;
-                        encKey.resize(size);
-                        signKey.resize(size);
-                        const auto r00 = cpl::crypto::impl::hmac256(
-                            encKey.data(), size,
-                            nonce.data(), nonce.size(),
-                            key.data(), key.size());
-                        if (!r00) {
-                            return cpl::Err(cpl::Error(crypto::Errors::HMAC256_, CPL_FILE_AND_LINE));
-                        }
-                        encKey.resize(size);
-                        size = SHA256::SHA256_BYTES;
-                        const auto r01 = cpl::crypto::impl::hmac256(
-                            signKey.data(), size,
-                            key.data(), key.size(),
-                            nonce.data(), nonce.size()
-                        );
-                        if (!r01) {
-                            return cpl::Err(cpl::Error(crypto::Errors::HMAC256_, CPL_FILE_AND_LINE));
-                        }
-                        signKey.resize(size);
+                    // The C implementation writes the two signatures, then the length with the
+                    // ciphertext, as two separate parts; the nonce goes in between.
+                    auto *p = static_cast<uint8_t *>(outBuffer);
+                    size_t encryptedSize = 0;
+                    const int32_t r00 = Crypto$$$Encrypt(
+                        this->key.data(), this->key.size(), nonce.data(),
+                        inBuffer, inSize,
+                        p, p + headerSize, &encryptedSize);
+                    if (0 != r00) {
+                        return cpl::Err(cpl::Error(cpl::Error::InvalidArgument, "[X] Crypto$$$Encrypt failed" CPL_FILE_AND_LINE));
                     }
-                    // calc length
-                    {
-                        const auto r00 = cpl::codec::Length::Encode(static_cast<int64_t>(inSize));
-                        if (!r00) {
-                            return cpl::Err(cpl::Error(crypto::Errors::LENGTH_ENCODE_, CPL_FILE_AND_LINE));
-                        }
-                        length = r00.value();
-                    }
-                    // calc signL
-                    {
-                        auto instance = SHA256_HMAC(signKey.data(), signKey.size());
-                        size_t size{SHA256::SHA256_BYTES};
-                        signL.resize(size); {
-                            const auto r = instance.Update(nonce.data(), nonce.size());
-                            if (!r) {
-                                return cpl::Err(cpl::Error(crypto::Errors::HMAC256_, CPL_FILE_AND_LINE));
-                            }
-                        } {
-                            const auto r = instance.Update(length.data(), length.size());
-                            if (!r) {
-                                return cpl::Err(cpl::Error(crypto::Errors::HMAC256_, CPL_FILE_AND_LINE));
-                            }
-                        } {
-                            const auto r = instance.Summary(signL.data(), size);
-                            if (!r) {
-                                return cpl::Err(cpl::Error(crypto::Errors::HMAC256_, CPL_FILE_AND_LINE));
-                            }
-                        }
-                        if (size != SHA256::SHA256_BYTES) {
-                            return cpl::Err(cpl::Error(crypto::Errors::HMAC256_, "Unexpected HMAC output size"));
-                        }
-                        // Truncate to the on-wire signature length (matches Decrypt).
-                        signL.resize(SIGN_L_BYTES_LENGTH);
-                    }
-                    // crypt
-                    {
-                        auto _rc4 = RC4::Create(encKey.data(), encKey.size());
-                        if (!_rc4) {
-                            return Err(Errors::CREATE_RC4_, CPL_FILE_AND_LINE);
-                        }
-                        auto rc4 = _rc4.value();
-                        size_t size{};
-                        encrypted.resize(inSize); {
-                            const auto r = rc4.Encrypt(encrypted.data(), size, inBuffer, inSize);
-                            if (!r) {
-                                return r;
-                            }
-                        }
-                        encrypted.resize(size);
-                    }
-                    // calc signE
-                    {
-                        auto h = SHA256_HMAC(signKey.data(), signKey.size());
-                        size_t size{SHA256::SHA256_BYTES};
-                        signE.resize(SHA256::SHA256_BYTES); {
-                            const auto r = h.Update(signL.data(), signL.size());
-                            if (!r) {
-                                return cpl::Err(cpl::Error(crypto::Errors::HMAC256_, CPL_FILE_AND_LINE));
-                            }
-                        } {
-                            const auto r = h.Update(nonce.data(), nonce.size());
-                            if (!r) {
-                                return cpl::Err(cpl::Error(crypto::Errors::HMAC256_, CPL_FILE_AND_LINE));
-                            }
-                        } {
-                            const auto r = h.Update(length.data(), length.size());
-                            if (!r) {
-                                return cpl::Err(cpl::Error(crypto::Errors::HMAC256_, CPL_FILE_AND_LINE));
-                            }
-                        } {
-                            const auto r = h.Update(encrypted.data(), encrypted.size());
-                            if (!r) {
-                                return cpl::Err(cpl::Error(crypto::Errors::HMAC256_, CPL_FILE_AND_LINE));
-                            }
-                        } {
-                            const auto r = h.Summary(signE.data(), size);
-                            if (!r) {
-                                return cpl::Err(cpl::Error(crypto::Errors::HMAC256_, CPL_FILE_AND_LINE));
-                            }
-                        }
-                        if (size != SHA256::SHA256_BYTES) {
-                            return cpl::Err(cpl::Error(crypto::Errors::HMAC256_, "Unexpected HMAC output size"));
-                        }
-                        // Truncate to the on-wire signature length (matches Decrypt).
-                        signE.resize(SIGN_E_BYTES_LENGTH);
-                    }
-                    // output
-                    {
-                        auto p = static_cast<uint8_t *>(outBuffer);
-                        size_t idx{};
-                        for (const auto b: signE) {
-                            p[idx] = b;
-                            idx += 1;
-                        }
-                        for (const auto b: signL) {
-                            p[idx] = b;
-                            idx += 1;
-                        }
-                        for (const auto b: nonce) {
-                            p[idx] = b;
-                            idx += 1;
-                        }
-                        for (const auto b: length) {
-                            p[idx] = b;
-                            idx += 1;
-                        }
-                        for (const auto b: encrypted) {
-                            p[idx] = b;
-                            idx += 1;
-                        }
-                        outSize = idx;
-                    }
+                    memmove(p + SIGN_E_BYTES_LENGTH + SIGN_L_BYTES_LENGTH, nonce.data(), nonce.size());
+                    outSize = headerSize + encryptedSize;
                     return {};
                 }
 
-                // Stream Encrypt(const Stream &in) {
-                //     Stream out{};
-                //     size_t s{};
-                //     out.resize(
-                //         (in.size() + NONCE_BYTES_LENGTH + SIGN_L_BYTES_LENGTH + SIGN_E_BYTES_LENGTH + 8) * 2);
-                //     Encrypt(out.data(), s, in.data(), in.size());
-                //     out.resize(s);
-                //     return out;
-                // }
-
                 Int32Result Decrypt(
                     _Out_ void *outBuffer, _Out_ size_t &outSize,
-                    _In_ const void *inBuffer, const _In_ size_t inSize) override {
+                    _In_ const void *inBuffer, const _In_ size_t inSize
+                ) override {
                     // 1. Validate arguments
                     if (nullptr == inBuffer || nullptr == outBuffer) {
                         return cpl::Err(cpl::Error(cpl::Error::NullPointer, CPL_FILE_AND_LINE));
                     }
-
                     // Check minimum input size
-                    constexpr size_t minInputSize = SIGN_E_BYTES_LENGTH + SIGN_L_BYTES_LENGTH +
-                                                    NONCE_BYTES_LENGTH;
-                    if (inSize < minInputSize) {
+                    constexpr size_t headerSize = SIGN_E_BYTES_LENGTH + SIGN_L_BYTES_LENGTH + NONCE_BYTES_LENGTH;
+                    if (inSize < headerSize) {
                         return cpl::Err(cpl::Error(cpl::Error::InvalidArgument, "Input data too short"));
                     }
-
-                    // 2. Split input fields
                     const auto *p = static_cast<const uint8_t *>(inBuffer);
-                    size_t idx = 0;
-
-                    // Extract signE
-                    Stream signE(p + idx, p + idx + SIGN_E_BYTES_LENGTH);
-                    idx += SIGN_E_BYTES_LENGTH;
-
-                    // Extract signL
-                    Stream signL(p + idx, p + idx + SIGN_L_BYTES_LENGTH);
-                    idx += SIGN_L_BYTES_LENGTH;
-
-                    // Extract nonce
-                    Stream nonce(p + idx, p + idx + NONCE_BYTES_LENGTH);
-                    idx += NONCE_BYTES_LENGTH;
-
-                    // 3. Decode length
-                    Stream length;
-                    uint64_t decodedLen{};
-                    size_t nBytes{};
-                    const auto r00 = cpl::codec::Length::Decode(Stream(p + idx, p + idx + inSize - idx));
+                    // 2. Decode the length field. The C decoder takes no size, so the stream is bounded here first.
+                    const auto r00 = cpl::codec::Length::Decode(Stream(p + headerSize, p + inSize));
                     if (!r00) {
                         return cpl::Err(cpl::Error(crypto::Errors::LENGTH_ENCODE_, CPL_FILE_AND_LINE));
                     }
-                    decodedLen = static_cast<uint64_t>(std::get<0>(r00.value()));
-                    nBytes = std::get<1>(r00.value());
-                    if (idx + nBytes > inSize) {
-                        return cpl::Err(cpl::Error(cpl::Error::InvalidArgument, "Invalid length encoding"));
-                    }
-                    length.assign(p + idx, p + idx + nBytes);
-                    idx += nBytes;
-
-                    // Validate decoded size
-                    if (decodedLen > inSize) {
+                    const auto decodedLen = static_cast<size_t>(std::get<0>(r00.value()));
+                    const auto nBytes = static_cast<size_t>(std::get<1>(r00.value()));
+                    // 3. Validate the sizes: the length field and the ciphertext take the whole rest of the packet
+                    if (nBytes + decodedLen != inSize - headerSize) {
                         return cpl::Err(cpl::Error(cpl::Error::InvalidArgument, "Invalid data size"));
                     }
-
                     // 4. Validate output buffer size
                     if (outSize < decodedLen) {
-                        outSize = static_cast<size_t>(decodedLen);
+                        outSize = decodedLen;
                         return cpl::Err(cpl::Error(cpl::Error::OutOfRange, "Output buffer too small"));
                     }
-
-                    // Extract encrypted payload
-                    size_t encryptedSize = inSize - idx;
-                    Stream encrypted(p + idx, p + idx + encryptedSize);
-
-                    // 5. Derive keys
-                    Stream encKey{};
-                    Stream signKey{}; {
-                        size_t size = SHA256::SHA256_BYTES;
-                        encKey.resize(size);
-                        signKey.resize(size);
-                        const auto r01 = cpl::crypto::impl::hmac256(
-                            encKey.data(), size,
-                            nonce.data(), nonce.size(),
-                            key.data(), key.size());
-                        if (!r01) {
-                            return cpl::Err(cpl::Error(crypto::Errors::HMAC256_, CPL_FILE_AND_LINE));
-                        }
-                        encKey.resize(size);
-                        size = SHA256::SHA256_BYTES;
-                        const auto r02 = cpl::crypto::impl::hmac256(
-                            signKey.data(), size,
-                            key.data(), key.size(),
-                            nonce.data(), nonce.size()
-                        );
-                        if (!r02) {
-                            return cpl::Err(cpl::Error(crypto::Errors::HMAC256_, CPL_FILE_AND_LINE));
-                        }
-                        signKey.resize(size);
+                    // 5. Verify signL and signE, then decrypt. The C implementation verifies both
+                    // signatures before it decrypts anything.
+                    const int32_t r01 = Crypto$$$Decrypt(
+                        this->key.data(), this->key.size(),
+                        p, p + SIGN_E_BYTES_LENGTH + SIGN_L_BYTES_LENGTH, p + headerSize,
+                        outBuffer, &outSize);
+                    if (0 != r01) {
+                        return cpl::Err(cpl::Error(cpl::Error::InvalidArgument,
+                                                   "Signature verification failed" CPL_FILE_AND_LINE));
                     }
-
-                    // 6. Verify signL (HMAC of nonce + length)
-                    {
-                        auto instance = SHA256_HMAC(signKey.data(), signKey.size());
-                        size_t size{SHA256::SHA256_BYTES};
-                        Stream computedSignL;
-                        computedSignL.resize(size); {
-                            const auto r = instance.Update(nonce.data(), nonce.size());
-                            if (!r) {
-                                return cpl::Err(cpl::Error(crypto::Errors::HMAC256_, CPL_FILE_AND_LINE));
-                            }
-                        } {
-                            const auto r = instance.Update(length.data(), length.size());
-                            if (!r) {
-                                return cpl::Err(cpl::Error(crypto::Errors::HMAC256_, CPL_FILE_AND_LINE));
-                            }
-                        } {
-                            const auto r = instance.Summary(computedSignL.data(), size);
-                            if (!r) {
-                                return cpl::Err(cpl::Error(crypto::Errors::HMAC256_, CPL_FILE_AND_LINE));
-                            }
-                        }
-                        if (size != SHA256::SHA256_BYTES) {
-                            return cpl::Err(cpl::Error(crypto::Errors::HMAC256_, "Unexpected HMAC output size"));
-                        }
-                        computedSignL.resize(SIGN_L_BYTES_LENGTH);
-
-                        // Compare signatures
-                        if (computedSignL != signL) {
-                            return cpl::Err(cpl::Error(cpl::Error::InvalidArgument,
-                                                       "Signature verification failed (signL)"));
-                        }
-                    }
-
-                    // 7. Verify signE (HMAC of signL + nonce + length + encrypted)
-                    {
-                        auto h = SHA256_HMAC(signKey.data(), signKey.size());
-                        size_t size{SHA256::SHA256_BYTES};
-                        Stream computedSignE;
-                        computedSignE.resize(SHA256::SHA256_BYTES); {
-                            const auto r = h.Update(signL.data(), signL.size());
-                            if (!r) {
-                                return cpl::Err(cpl::Error(crypto::Errors::HMAC256_, CPL_FILE_AND_LINE));
-                            }
-                        } {
-                            const auto r = h.Update(nonce.data(), nonce.size());
-                            if (!r) {
-                                return cpl::Err(cpl::Error(crypto::Errors::HMAC256_, CPL_FILE_AND_LINE));
-                            }
-                        } {
-                            const auto r = h.Update(length.data(), length.size());
-                            if (!r) {
-                                return cpl::Err(cpl::Error(crypto::Errors::HMAC256_, CPL_FILE_AND_LINE));
-                            }
-                        } {
-                            const auto r = h.Update(encrypted.data(), encrypted.size());
-                            if (!r) {
-                                return cpl::Err(cpl::Error(crypto::Errors::HMAC256_, CPL_FILE_AND_LINE));
-                            }
-                        } {
-                            const auto r = h.Summary(computedSignE.data(), size);
-                            if (!r) {
-                                return cpl::Err(cpl::Error(crypto::Errors::HMAC256_, CPL_FILE_AND_LINE));
-                            }
-                        }
-                        if (size != SHA256::SHA256_BYTES) {
-                            return cpl::Err(cpl::Error(crypto::Errors::HMAC256_, "Unexpected HMAC output size"));
-                        }
-                        computedSignE.resize(SIGN_E_BYTES_LENGTH);
-
-                        // Compare signatures
-                        if (computedSignE != signE) {
-                            return cpl::Err(cpl::Error(cpl::Error::InvalidArgument,
-                                                       "Signature verification failed (signE)"));
-                        }
-                    }
-
-                    // 8. Decrypt payload
-                    {
-                        auto _rc4 = RC4::Create(encKey.data(), encKey.size());
-                        if (!_rc4) {
-                            return Err(Errors::CREATE_RC4_, CPL_FILE_AND_LINE);
-                        }
-                        auto rc4 = _rc4.value();
-                        size_t decryptedSize{};
-                        const auto r = rc4.Decrypt(outBuffer, decryptedSize, encrypted.data(), encrypted.size());
-                        if (!r) {
-                            return r;
-                        }
-                    }
-
-                    outSize = static_cast<size_t>(decodedLen);
                     return {};
                 }
             };
