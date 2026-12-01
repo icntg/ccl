@@ -141,7 +141,7 @@ int32_t SHA256$$$Init(SHA256_Context *out) {
     return CCL_OK;
 }
 
-int32_t SHA256$$$Update(SHA256_Context *inOut, const void *in, const size_t inSize) {
+int32_t SHA256$$$Update(SHA256_Context *inOut, const void *in, size_t inSize) {
     if (NULL == inOut || NULL == in || 0 == inSize) {
         return CCL_ERROR_ARGUMENT;
     }
@@ -220,7 +220,7 @@ int32_t SHA256$$$Final(uint8_t out[SHA256_DIGEST_SIZE], SHA256_Context *inOut) {
     return CCL_OK;
 }
 
-int32_t sha256(uint8_t out[SHA256_DIGEST_SIZE], const void *in, const size_t inSize) {
+int32_t sha256(uint8_t out[SHA256_DIGEST_SIZE], const void *in, size_t inSize) {
     SHA256_Context ctx;
     int32_t retCode = SHA256$$$Init(&ctx);
     if (CCL_OK != retCode) {

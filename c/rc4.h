@@ -28,7 +28,7 @@ int32_t rc4(void *out, const void *in, size_t inSize, const void *inKey, size_t 
 
 #if defined(CCL_IMPLEMENTATION)
 
-int32_t RC4$$$Init(void *outSBox, const void *inKey, const size_t inKeySize) {
+int32_t RC4$$$Init(void *outSBox, const void *inKey, size_t inKeySize) {
     if (NULL == outSBox || NULL == inKey || 0 == inKeySize) {
         return CCL_ERROR_ARGUMENT;
     }
@@ -47,7 +47,7 @@ int32_t RC4$$$Init(void *outSBox, const void *inKey, const size_t inKeySize) {
     return CCL_OK;
 }
 
-int32_t RC4$$$Crypto(void *out, const void *in, const size_t inSize, void *inOutSBox) {
+int32_t RC4$$$Crypto(void *out, const void *in, size_t inSize, void *inOutSBox) {
     if (NULL == inOutSBox || NULL == in || 0 == inSize || NULL == out) {
         return CCL_ERROR_ARGUMENT;
     }
@@ -67,7 +67,7 @@ int32_t RC4$$$Crypto(void *out, const void *in, const size_t inSize, void *inOut
     return CCL_OK;
 }
 
-int32_t rc4(void *out, const void *in, const size_t inSize, const void *inKey, const size_t inKeySize) {
+int32_t rc4(void *out, const void *in, size_t inSize, const void *inKey, size_t inKeySize) {
     uint8_t box[RC4_MAX];
     int32_t retCode = RC4$$$Init(box, inKey, inKeySize);
     if (CCL_OK != retCode) {

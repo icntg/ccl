@@ -119,7 +119,7 @@ int32_t Crypto$$$DecryptBlock(
 
 /* Compares inSize bytes without showing, by the time that it takes, where they differ.
  * Returns zero when they are equal. */
-static uint8_t cryptoDifference(const void *inA, const void *inB, const size_t inSize) {
+static uint8_t cryptoDifference(const void *inA, const void *inB, size_t inSize) {
     const uint8_t *a = (const uint8_t *) inA;
     const uint8_t *b = (const uint8_t *) inB;
     volatile uint8_t difference = 0;
@@ -132,7 +132,7 @@ static uint8_t cryptoDifference(const void *inA, const void *inB, const size_t i
 /* The keys of a packet: encKey encrypts the message, and macKey signs the packet. */
 static int32_t calcKeys(
     uint8_t outEncKey[SIZE_HMAC32], uint8_t outMacKey[SIZE_HMAC32],
-    const void *inSecret, const size_t inSecretSize, const void *inNonce
+    const void *inSecret, size_t inSecretSize, const void *inNonce
 ) {
     if (NULL == outEncKey || NULL == outMacKey || NULL == inSecret || 0 == inSecretSize || NULL == inNonce) {
         return CCL_ERROR_ARGUMENT;
@@ -144,7 +144,7 @@ static int32_t calcKeys(
     return hmac256(outMacKey, inNonce, SIZE_NONCE, inSecret, inSecretSize);
 }
 
-int32_t Crypto$$$RandomBufferInsecure(void *out, const size_t inSize) {
+int32_t Crypto$$$RandomBufferInsecure(void *out, size_t inSize) {
     if (NULL == out || 0 == inSize) {
         return CCL_ERROR_ARGUMENT;
     }
@@ -167,7 +167,7 @@ int32_t Crypto$$$RandomBufferInsecure(void *out, const size_t inSize) {
     return CCL_OK;
 }
 
-int32_t Crypto$$$EncodeInteger(uint8_t out[CRYPTO_INTEGER_MAX_SIZE], size_t *outSize, const int64_t inValue) {
+int32_t Crypto$$$EncodeInteger(uint8_t out[CRYPTO_INTEGER_MAX_SIZE], size_t *outSize, int64_t inValue) {
     if (NULL == out || NULL == outSize) {
         return CCL_ERROR_ARGUMENT;
     }
@@ -204,7 +204,7 @@ int32_t Crypto$$$EncodeInteger(uint8_t out[CRYPTO_INTEGER_MAX_SIZE], size_t *out
     return CCL_OK;
 }
 
-int32_t Crypto$$$DecodeInteger(int64_t *outValue, size_t *outSize, const void *in, const size_t inSize) {
+int32_t Crypto$$$DecodeInteger(int64_t *outValue, size_t *outSize, const void *in, size_t inSize) {
     if (NULL == outValue || NULL == outSize || (NULL == in && 0 != inSize)) {
         return CCL_ERROR_ARGUMENT;
     }
@@ -247,7 +247,7 @@ int32_t Crypto$$$DecodeInteger(int64_t *outValue, size_t *outSize, const void *i
     return CCL_OK;
 }
 
-int32_t Crypto$$$EncryptedSize(size_t *outSize, const size_t inMessageSize) {
+int32_t Crypto$$$EncryptedSize(size_t *outSize, size_t inMessageSize) {
     if (NULL == outSize) {
         return CCL_ERROR_ARGUMENT;
     }
@@ -263,8 +263,8 @@ int32_t Crypto$$$EncryptedSize(size_t *outSize, const size_t inMessageSize) {
 
 int32_t Crypto$$$Encrypt(
     void *outHmac16, void *outEncrypted, size_t *outEncryptedSize,
-    const void *inSecret, const size_t inSecretSize, const void *inNonce,
-    const void *inMessage, const size_t inMessageSize
+    const void *inSecret, size_t inSecretSize, const void *inNonce,
+    const void *inMessage, size_t inMessageSize
 ) {
     if (NULL == outHmac16 || NULL == outEncrypted || NULL == outEncryptedSize ||
         NULL == inSecret || 0 == inSecretSize || NULL == inNonce ||
@@ -347,8 +347,8 @@ __FREE__:
 
 int32_t Crypto$$$Decrypt(
     void *outMessage, size_t *inOutMessageSize,
-    const void *inSecret, const size_t inSecretSize,
-    const void *inHmac16, const void *inNonce, const void *inEncoded, const size_t inEncodedSize
+    const void *inSecret, size_t inSecretSize,
+    const void *inHmac16, const void *inNonce, const void *inEncoded, size_t inEncodedSize
 ) {
     if (NULL == outMessage || NULL == inOutMessageSize || NULL == inSecret || 0 == inSecretSize ||
         NULL == inHmac16 || NULL == inNonce || (NULL == inEncoded && 0 != inEncodedSize)) {
@@ -450,7 +450,7 @@ __FREE__:
 
 int32_t Crypto$$$DecryptStream(
     void *outMessage, size_t *inOutMessageSize,
-    const void *inSecret, const size_t inSecretSize, const void *inStream, const size_t inStreamSize
+    const void *inSecret, size_t inSecretSize, const void *inStream, size_t inStreamSize
 ) {
     if (NULL == inStream && 0 != inStreamSize) {
         return CCL_ERROR_ARGUMENT;
@@ -466,7 +466,7 @@ int32_t Crypto$$$DecryptStream(
 
 int32_t Crypto$$$DecryptBlock(
     void *outMessage, size_t *inOutMessageSize,
-    const void *inSecret, const size_t inSecretSize, const CryptoBlock *inBlock, const size_t inBlockSize
+    const void *inSecret, size_t inSecretSize, const CryptoBlock *inBlock, size_t inBlockSize
 ) {
     return Crypto$$$DecryptStream(outMessage, inOutMessageSize, inSecret, inSecretSize, inBlock, inBlockSize);
 }

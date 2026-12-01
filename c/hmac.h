@@ -41,7 +41,7 @@ int32_t hmac256(uint8_t out[SHA256_DIGEST_SIZE], const void *in, size_t inSize, 
 
 #if defined(CCL_IMPLEMENTATION)
 
-int32_t HMAC256$$$Init(HMAC256_Context *out, const void *in, const size_t inSize) {
+int32_t HMAC256$$$Init(HMAC256_Context *out, const void *in, size_t inSize) {
     if (NULL == out || NULL == in || 0 == inSize) {
         return CCL_ERROR_ARGUMENT;
     }
@@ -86,7 +86,7 @@ __FREE__:
     return retCode;
 }
 
-int32_t HMAC256$$$Update(HMAC256_Context *inOut, const void *in, const size_t inSize) {
+int32_t HMAC256$$$Update(HMAC256_Context *inOut, const void *in, size_t inSize) {
     if (NULL == inOut || NULL == in || 0 == inSize) {
         return CCL_ERROR_ARGUMENT;
     }
@@ -113,8 +113,8 @@ int32_t HMAC256$$$Final(uint8_t out[SHA256_DIGEST_SIZE], HMAC256_Context *inOut)
     return SHA256$$$Final(out, &inOut->shaContext);
 }
 
-int32_t hmac256(uint8_t out[SHA256_DIGEST_SIZE], const void *in, const size_t inSize, const void *inKey,
-                const size_t inKeySize) {
+int32_t hmac256(uint8_t out[SHA256_DIGEST_SIZE], const void *in, size_t inSize, const void *inKey,
+                size_t inKeySize) {
     HMAC256_Context ctx;
     int32_t retCode = HMAC256$$$Init(&ctx, inKey, inKeySize);
     if (CCL_OK != retCode) {

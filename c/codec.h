@@ -77,7 +77,7 @@ static const size_t CODEC_PAD_TABLE[] = {0, 2, 1};
 // Payload bytes of the last, partial group of a text, by the number of its symbols % 4.
 static const size_t CODEC_PAYLOAD_TABLE[] = {0, 0, 1, 2};
 
-int32_t Codec$$$Base64EncodedSize(size_t *outSize, const size_t len, const uint32_t flags) {
+int32_t Codec$$$Base64EncodedSize(size_t *outSize, size_t len, uint32_t flags) {
     if (NULL == outSize) {
         return CCL_ERROR_ARGUMENT;
     }
@@ -89,7 +89,7 @@ int32_t Codec$$$Base64EncodedSize(size_t *outSize, const size_t len, const uint3
     return CCL_OK;
 }
 
-int32_t Codec$$$Base64Encode(char *out, const void *in, const size_t len, const uint32_t flags) {
+int32_t Codec$$$Base64Encode(char *out, const void *in, size_t len, uint32_t flags) {
     if (NULL == in || NULL == out) {
         return CCL_ERROR_ARGUMENT;
     }
@@ -125,7 +125,7 @@ int32_t Codec$$$Base64Encode(char *out, const void *in, const size_t len, const 
 }
 
 /* The value of a character of the alphabet, or -1 when it belongs to neither. */
-static int32_t codecBase64Value(const char c, const int url) {
+static int32_t codecBase64Value(char c, int url) {
     if (c >= 'A' && c <= 'Z') return c - 'A';
     if (c >= 'a' && c <= 'z') return c - 'a' + 26;
     if (c >= '0' && c <= '9') return c - '0' + 52;
@@ -140,8 +140,8 @@ static int32_t codecBase64Value(const char c, const int url) {
 }
 
 int32_t Codec$$$Base64Decode(void *out, size_t *outSize, size_t *errorPos,
-                             const char *in, const size_t inSize, const size_t outCapacity,
-                             const uint32_t flags) {
+                             const char *in, size_t inSize, size_t outCapacity,
+                             uint32_t flags) {
     if (NULL == in || NULL == outSize || (NULL == out && 0 != outCapacity)) {
         return CCL_ERROR_ARGUMENT;
     }
@@ -204,7 +204,7 @@ int32_t Codec$$$Base64Decode(void *out, size_t *outSize, size_t *errorPos,
     return CCL_OK;
 }
 
-int32_t Codec$$$UrlSafeBase64Encode(char *out, const void *in, const size_t len) {
+int32_t Codec$$$UrlSafeBase64Encode(char *out, const void *in, size_t len) {
     if (0 == len) {
         return CCL_ERROR_ARGUMENT;
     }
@@ -225,7 +225,7 @@ int32_t Codec$$$UrlSafeBase64Decode(void *out, size_t *outSize, char **endPtr, c
     return retCode;
 }
 
-int32_t Codec$$$HexEncode(char *out, const void *in, const size_t len, const int32_t upper) {
+int32_t Codec$$$HexEncode(char *out, const void *in, size_t len, int32_t upper) {
     if (NULL == in || 0 == len || NULL == out) {
         return CCL_ERROR_ARGUMENT;
     }
@@ -246,7 +246,7 @@ static int32_t codecHexValue(const char c) {
     return -1;
 }
 
-int32_t Codec$$$HexDecode(void *out, size_t *errorPos, const char *in, const size_t len) {
+int32_t Codec$$$HexDecode(void *out, size_t *errorPos, const char *in, size_t len) {
     if (NULL == in || (NULL == out && 0 != len)) {
         return CCL_ERROR_ARGUMENT;
     }
@@ -271,7 +271,7 @@ int32_t Codec$$$HexDecode(void *out, size_t *errorPos, const char *in, const siz
     return CCL_OK;
 }
 
-int32_t Codec$$$Base16Encode(char *out, const void *in, const size_t len) {
+int32_t Codec$$$Base16Encode(char *out, const void *in, size_t len) {
     return Codec$$$HexEncode(out, in, len, 0);
 }
 

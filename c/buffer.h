@@ -101,7 +101,7 @@ int32_t Buffer$$$Free(BUFFER_BYTE *in) {
 
 // Ensures that a given buffer has capacity of at least the size requested.
 // Capacity is doubled until it suffices the requested size.
-int32_t Buffer$$$RequestCapacity(BUFFER_BYTE *inOut, const size_t inCapacity) {
+int32_t Buffer$$$RequestCapacity(BUFFER_BYTE *inOut, size_t inCapacity) {
     if (NULL == inOut || NULL == inOut->buffer) {
         return CCL_ERROR_ARGUMENT;
     }
@@ -124,7 +124,7 @@ int32_t Buffer$$$RequestCapacity(BUFFER_BYTE *inOut, const size_t inCapacity) {
 }
 
 //Appends single byte to buffer.
-int32_t Buffer$$$AppendByte(BUFFER_BYTE *inOut, const uint8_t in) {
+int32_t Buffer$$$AppendByte(BUFFER_BYTE *inOut, uint8_t in) {
     int32_t retCode = Buffer$$$RequestCapacity(inOut, inOut->length + 1);
     if (CCL_OK != retCode) {
         return retCode;
@@ -134,7 +134,7 @@ int32_t Buffer$$$AppendByte(BUFFER_BYTE *inOut, const uint8_t in) {
 }
 
 //Appends bytes of a given length to buffer.
-int32_t Buffer$$$AppendBytes(BUFFER_BYTE *inOut, const void *in, const size_t inSize) {
+int32_t Buffer$$$AppendBytes(BUFFER_BYTE *inOut, const void *in, size_t inSize) {
     int32_t retCode = Buffer$$$RequestCapacity(inOut, inOut->length + inSize);
     if (CCL_OK != retCode) {
         return retCode;
@@ -145,7 +145,7 @@ int32_t Buffer$$$AppendBytes(BUFFER_BYTE *inOut, const void *in, const size_t in
 }
 
 //Inserts byte at given position.
-int32_t Buffer$$$InsertByte(BUFFER_BYTE *inOut, const size_t inPos, const uint8_t in) {
+int32_t Buffer$$$InsertByte(BUFFER_BYTE *inOut, size_t inPos, uint8_t in) {
     if (NULL == inOut || inPos > inOut->length) {
         return CCL_ERROR_ARGUMENT;
     }
@@ -160,7 +160,7 @@ int32_t Buffer$$$InsertByte(BUFFER_BYTE *inOut, const size_t inPos, const uint8_
 }
 
 //Inserts bytes of a given length at given position.
-int32_t Buffer$$$InsertBytes(BUFFER_BYTE *inOut, const size_t inPos, const void *in, const size_t inSize) {
+int32_t Buffer$$$InsertBytes(BUFFER_BYTE *inOut, size_t inPos, const void *in, size_t inSize) {
     if (NULL == inOut || NULL == in || inPos > inOut->length) {
         return CCL_ERROR_ARGUMENT;
     }
@@ -175,7 +175,7 @@ int32_t Buffer$$$InsertBytes(BUFFER_BYTE *inOut, const size_t inPos, const void 
 }
 
 //Loads given bytes into buffer.
-int32_t Buffer$$$Load(BUFFER_BYTE *inOut, const void *in, const size_t inSize) {
+int32_t Buffer$$$Load(BUFFER_BYTE *inOut, const void *in, size_t inSize) {
     int32_t retCode = Buffer$$$RequestCapacity(inOut, inSize);
     if (CCL_OK != retCode) {
         return retCode;
@@ -204,7 +204,7 @@ int32_t Buffer$$$Export(uint8_t **out, const BUFFER_BYTE *in) {
 
 //Prints buffer content to stdout.
 //Only defined for char_t = char.
-int32_t Buffer$$$Print(BUFFER_BYTE *inOut, const int32_t inHex) {
+int32_t Buffer$$$Print(BUFFER_BYTE *inOut, int32_t inHex) {
     if (NULL == inOut) {
         return CCL_ERROR_ARGUMENT;
     }
