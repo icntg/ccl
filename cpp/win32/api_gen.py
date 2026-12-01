@@ -285,7 +285,8 @@ def main():
     sys_content = sys_hpp.read_text(encoding='utf-8')
     sub_namespaces = extract_namespace_structure(sys_content)
     api_content = generate_api_header(sub_namespaces)
-    api_hpp.write_text(api_content, encoding='utf-8')
+    # newline='\n' keeps the file in LF on Windows as well: the text mode would write CRLF there.
+    api_hpp.write_text(api_content, encoding='utf-8', newline='\n')
     print('api.hpp generated successfully!')
 
 
