@@ -2,12 +2,14 @@
 #include "cutest/cutest.h"
 
 CuSuite* TestUtilityCryptoSuite();
+CuSuite* TestCodecSuite();
 
 static int RunAllTests(void) {
     CuString *output = CuStringNew();
     CuSuite* suite = CuSuiteNew();
 
     CuSuiteAddSuite(suite, TestUtilityCryptoSuite());
+    CuSuiteAddSuite(suite, TestCodecSuite());
 
     CuSuiteRun(suite);
     CuSuiteSummary(suite, output);

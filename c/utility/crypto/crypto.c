@@ -284,7 +284,7 @@ int32_t Crypto$$$EncodeInteger(const int64_t inInteger, uint8_t outBuffer[8], si
         return EADDRNOTAVAIL;
     }
     int32_t retCode = 0;
-    // 2^42: six bytes of payload hold no more.
+    // The range of the format. The loop below encodes at most six bytes, which hold up to 2^31 - 1.
     const int64_t max = (int64_t) 1 << 42;
     if (inInteger < 0 || inInteger >= max) {
         return EINVAL;

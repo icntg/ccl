@@ -4,6 +4,7 @@
 #include <cinttypes>
 #include "base.hpp"
 #include "../../c/utility/crypto/crypto.h" // the length codec of the C layer
+#include "../../c/vendor/codec/base64.h"
 #include <string>
 #include <vector>
 #include <cstdarg>
@@ -31,6 +32,8 @@ namespace cpl {
 
     namespace codec {
         // hexlify test pass
+        // Both codecs are implemented in the C layer (c/vendor/codec/base64.c); the classes keep the
+        // C++ interface, its error codes and the forms of text each one accepts.
         class Hex final {
         public:
             static Result<std::string> Hexlify(_In_ const void *in, _In_ const size_t size) noexcept {
@@ -38,25 +41,11 @@ namespace cpl {
                     return cpl::Err(cpl::Error(cpl::Error::NullPointer, CPL_FILE_AND_LINE));
                 }
                 std::string out{};
-                const auto pin = static_cast<const uint8_t *>(in);
-                for (size_t i = 0; i < size; i++) {
-                    const auto ch = pin[i];
-                    const auto ch1 = (ch >> 4u) & 0xf;
-                    if (ch1 <= 9) {
-                        out.push_back(static_cast<char>(ch1 + '0'));
-                    } else if (ch1 <= 15) {
-                        out.push_back(static_cast<char>(ch1 - 10 + 'A'));
-                    } else {
-                        return cpl::Err(cpl::Error(cpl::Error::OutOfRange, CPL_FILE_AND_LINE));
-                    }
-                    const unsigned char ch0 = ch & 0xf;
-                    if (ch0 <= 9) {
-                        out.push_back(static_cast<char>(ch0 + '0'));
-                    } else if (ch0 <= 15) {
-                        out.push_back(static_cast<char>(ch0 - 10 + 'A'));
-                    } else {
-                        return cpl::Err(cpl::Error(cpl::Error::OutOfRange, CPL_FILE_AND_LINE));
-                    }
+                try {
+                    out.resize(size * 2);
+                    Codec$$$HexEncode(in, size, &out[0], 1);
+                } catch (...) {
+                    return cpl::Err(cpl::Error(cpl::Error::OutOfMemory, CPL_FILE_AND_LINE));
                 }
                 return out;
             }
@@ -73,25 +62,11 @@ namespace cpl {
                 if (n % 2 != 0) {
                     return Err(cpl::Error(strings::Errors::UnHexlifyStringLengthOdd, CPL_FILE_AND_LINE));
                 }
-                const auto m = n / 2;
                 Stream out{};
-                out.reserve(m);
-                for (size_t i = 0; i < m; i++) {
-                    const char cs[]{in[i * 2], in[i * 2 + 1]};
-                    uint8_t v{}, w{};
-                    for (const auto c: cs) {
-                        if ('0' <= c && c <= '9') {
-                            w = c - '0';
-                        } else if ('A' <= c && c <= 'F') {
-                            w = c - 'A' + 10;
-                        } else if ('a' <= c && c <= 'f') {
-                            w = c - 'a' + 10;
-                        } else {
-                            return Err(cpl::Error(cpl::Error::InvalidArgument, "[X] UnHexlify invalid character" CPL_FILE_AND_LINE));
-                        }
-                        v = static_cast<uint8_t>((v << 4) | (w & 0xf));
-                    }
-                    out.push_back(v);
+                out.resize(n / 2);
+                size_t errorPos = 0;
+                if (0 != Codec$$$HexDecode(in, n, out.data(), &errorPos)) {
+                    return Err(cpl::Error(cpl::Error::InvalidArgument, "[X] UnHexlify invalid character" CPL_FILE_AND_LINE));
                 }
                 return out;
             }
@@ -104,202 +79,70 @@ namespace cpl {
         // base64encode test pass
         class Base64 final {
         protected:
-            // Function to check if a character is a valid base64 character
-            static int32_t checkBase64Characters(_In_ const char *in) {
-                const auto size = strlen(in);
-                if (size == 0 || size % 4 != 0) {
-                    return -1;
-                }
-                size_t right_idx = size;
-                const auto ch_1 = in[size - 1];
-                const auto ch_2 = in[size - 2];
+            // Forms of text: the standard alphabet with '=' padding, and the url alphabet without padding.
+            // Decoding is lenient: padding bits that are not zero are ignored.
+            enum : uint32_t {
+                STANDARD = 0,
+                URL = CODEC_BASE64_URL | CODEC_BASE64_NO_PAD
+            };
 
-                if (ch_1 == '=' && ch_2 == '=') {
-                    right_idx = size - 2;
-                } else if (ch_1 == '=') {
-                    right_idx = size - 1;
+            static Result<std::string> Encode(_In_ const void *in, _In_ const size_t size, const uint32_t flags) {
+                if (!in || size == 0) {
+                    return cpl::Err(cpl::Error(cpl::Error::NullPointer, CPL_FILE_AND_LINE));
                 }
-                for (size_t i = 0; i < right_idx; i++) {
-                    const auto c = static_cast<unsigned char>(in[i]);
-                    const auto r = isalnum(c) || (c == '+') || (c == '/');
-                    if (!r) {
-                        return static_cast<int32_t>(i) + 1;
-                    }
-                }
-                return 0;
+                std::string out{};
+                out.resize(static_cast<size_t>(Codec$$$Base64EncodedSize(size, flags)));
+                Codec$$$Base64Encode(in, size, &out[0], flags);
+                return out;
             }
 
-            const std::string base64_chars =
-                    "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-                    "abcdefghijklmnopqrstuvwxyz"
-                    "0123456789+/";
-
-
-            std::string base64_reverse_table() const {
-                std::string table{};
-                for (size_t i = 0; i < 128; i++) {
-                    table.push_back(-1);
-                }
-                for (size_t i = 0; i < this->base64_chars.size(); i++) {
-                    const auto ch = static_cast<uint8_t>(this->base64_chars[i]); // convert to unsigned
-                    if (ch < table.size()) {
-                        // bounds check
-                        table[ch] = static_cast<char>(i);
+            // Decodes with the C codec. The reason names the length that is wrong, or the character at fault.
+            static Result<Stream> DecodeText(_In_ const char *in, const uint32_t flags) {
+                const auto inLen = strlen(in);
+                Stream out{};
+                out.resize(inLen / 4 * 3 + (inLen % 4 == 2 ? 1 : inLen % 4 == 3 ? 2 : 0));
+                size_t outSize = 0;
+                size_t errorPos = inLen;
+                // An empty text has no length of encoded text.
+                const int32_t r = 0 == inLen ? EINVAL
+                                        : Codec$$$Base64Decode(in, inLen, out.data(), out.size(), &outSize, flags, &errorPos);
+                if (0 != r) {
+                    Result<std::string> es = (EINVAL == r)
+                            ? cpl::strings::Format(
+                                "[X] Base64Decode length[%lu] error" CPL_FILE_AND_LINE,
+                                static_cast<uint32_t>(inLen)
+                            )
+                            : cpl::strings::Format(
+                                "[X] Base64Decode character at [%lu] is error" CPL_FILE_AND_LINE,
+                                static_cast<uint32_t>(errorPos)
+                            );
+                    if (!es) {
+                        return Err(es.error().Append(CPL_FILE_AND_LINE));
                     }
+                    return MakeErr(Error::OutOfRange, es.value());
                 }
-                return table;
+                out.resize(outSize);
+                return out;
             }
 
         public:
             static Result<std::string> Base64Encode(_In_ const void *in, _In_ const size_t size) {
-                if (!in || size == 0) {
-                    return cpl::Err(cpl::Error(cpl::Error::NullPointer, CPL_FILE_AND_LINE));
-                }
-                static auto self = Base64();
-                std::string out{};
-                out.clear();
-                int i = 0;
-                int j = 0;
-                uint8_t a3[3]{};
-                uint8_t b4[4]{};
-                const auto *input = static_cast<const uint8_t *>(in);
-
-                const auto withPadding = size % 3 > 0;
-                const auto blockCounter = size / 3;
-
-                for (i = 0; i < blockCounter; i++) {
-                    a3[0] = input[i * 3];
-                    a3[1] = input[i * 3 + 1];
-                    a3[2] = input[i * 3 + 2];
-
-                    b4[0] = (a3[0] & 0xfc) >> 2;
-                    b4[1] = ((a3[0] & 0x03) << 4) + ((a3[1] & 0xf0) >> 4);
-                    b4[2] = ((a3[1] & 0x0f) << 2) + ((a3[2] & 0xc0) >> 6);
-                    b4[3] = a3[2] & 0x3f;
-
-                    for (j = 0; j < 4; j++) {
-                        out.push_back(self.base64_chars[b4[j]]);
-                    }
-                }
-                if (withPadding) {
-                    const auto base = blockCounter * 3;
-                    const auto n = size % 3;
-                    a3[0] = input[base];
-                    a3[2] = 0;
-                    if (n == 1) {
-                        a3[1] = 0;
-                        b4[0] = (a3[0] & 0xfc) >> 2;
-                        out.push_back(self.base64_chars[b4[0]]);
-                        b4[1] = ((a3[0] & 0x03) << 4) + ((a3[1] & 0xf0) >> 4);
-                        out.push_back(self.base64_chars[b4[1]]);
-                        out.push_back('=');
-                        out.push_back('=');
-                    } else if (n == 2) {
-                        a3[1] = input[base + 1];
-                        b4[0] = (a3[0] & 0xfc) >> 2;
-                        out.push_back(self.base64_chars[b4[0]]);
-                        b4[1] = ((a3[0] & 0x03) << 4) + ((a3[1] & 0xf0) >> 4);
-                        out.push_back(self.base64_chars[b4[1]]);
-                        b4[2] = ((a3[1] & 0x0f) << 2) + ((a3[2] & 0xc0) >> 6);
-                        out.push_back(self.base64_chars[b4[2]]);
-                        out.push_back('=');
-                    }
-                }
-                return out;
+                return Encode(in, size, STANDARD);
             }
 
             static Result<Stream> Base64Decode(_In_ const char *in) {
                 if (!in) {
                     return cpl::Err(cpl::Error(cpl::Error::NullPointer, CPL_FILE_AND_LINE));
                 }
-                auto in_len = strlen(in);
-                const auto ir = checkBase64Characters(in);
-                if (ir < 0) {
-                    auto es = cpl::strings::Format(
-                        "[X] Base64Decode length[%lu] error" CPL_FILE_AND_LINE,
-                        static_cast<uint32_t>(in_len)
-                    );
-                    if (!es) {
-                        return Err(es.error().Append(CPL_FILE_AND_LINE));
-                    }
-                    return MakeErr(Error::OutOfRange, es.value());
-                }
-                if (ir > 0) {
-                    auto es = cpl::strings::Format(
-                        "[X] Base64Decode character at [%lu] is error" CPL_FILE_AND_LINE,
-                        static_cast<uint32_t>(ir - 1)
-                    );
-                    if (!es) {
-                        return Err(es.error().Append(CPL_FILE_AND_LINE));
-                    }
-                    return MakeErr(Error::OutOfRange, es.value());
-                }
-                static auto self = Base64();
-                static auto table = self.base64_reverse_table();
-
-                int i = 0;
-                int in_ = 0;
-                unsigned char char_array_4[4]{}, char_array_3[3]{};
-                Stream out{};
-                out.clear();
-
-                while (in_len-- && (in[in_] != '=')) {
-                    char_array_4[i++] = in[in_];
-                    in_++;
-                    if (i == 4) {
-                        for (i = 0; i < 4; i++) {
-                            char_array_4[i] = table[char_array_4[i]];
-                        }
-
-                        char_array_3[0] = (char_array_4[0] << 2) + ((char_array_4[1] & 0x30) >> 4);
-                        char_array_3[1] = ((char_array_4[1] & 0xf) << 4) + ((char_array_4[2] & 0x3c) >> 2);
-                        char_array_3[2] = ((char_array_4[2] & 0x3) << 6) + char_array_4[3];
-
-                        for (i = 0; (i < 3); i++) {
-                            out.push_back(char_array_3[i]);
-                        }
-                        i = 0;
-                    }
-                }
-
-                if (i) {
-                    int j = 0;
-                    for (j = i; j < 4; j++) {
-                        char_array_4[j] = 0;
-                    }
-
-                    for (j = 0; j < 4; j++) {
-                        char_array_4[j] = table[char_array_4[j]];
-                    }
-
-                    char_array_3[0] = (char_array_4[0] << 2) + ((char_array_4[1] & 0x30) >> 4);
-                    char_array_3[1] = ((char_array_4[1] & 0xf) << 4) + ((char_array_4[2] & 0x3c) >> 2);
-                    char_array_3[2] = ((char_array_4[2] & 0x3) << 6) + char_array_4[3];
-
-                    for (j = 0; (j < i - 1); j++) {
-                        out.push_back(char_array_3[j]);
-                    }
-                }
-
-                return out;
+                return DecodeText(in, STANDARD);
             }
 
+            // Padding is neither written nor required; text that carries it decodes as well.
             static Result<std::string> UrlSafeBase64Encode(
                 _In_ const void *in,
                 _In_ const size_t size
             ) {
-                return Base64Encode(in, size).map([&](std::string out) {
-                    for (char &c: out) {
-                        if (c == '+') { c = '-'; }
-                        if (c == '/') { c = '_'; }
-                    }
-                    // Remove padding '=' characters
-                    const auto pos = out.find('=');
-                    if (pos != std::string::npos) {
-                        out.erase(pos);
-                    }
-                    return out;
-                });
+                return Encode(in, size, URL);
             }
 
             static Result<std::string> UrlSafeBase64Encode(_In_ const Stream &in) {
@@ -307,16 +150,10 @@ namespace cpl {
             }
 
             static Result<Stream> UrlSafeBase64Decode(_In_ const char *in) {
-                std::string in0 = in;
-                for (char &c: in0) {
-                    if (c == '-') { c = '+'; }
-                    if (c == '_') { c = '/'; }
+                if (!in) {
+                    return cpl::Err(cpl::Error(cpl::Error::NullPointer, CPL_FILE_AND_LINE));
                 }
-                // Add back padding '=' characters if necessary
-                while (in0.size() % 4 != 0) {
-                    in0 += '=';
-                }
-                return Base64Decode(in0.data());
+                return DecodeText(in, URL);
             }
         };
 
