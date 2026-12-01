@@ -20,9 +20,9 @@
 #include "base.hpp"
 
 // The primitives are implemented once, in the C layer; the classes below keep the C++ interface on top of it.
-#include "../../c/vendor/hash/hmac.h"
-#include "../../c/vendor/crypto/rc4/rc4.h"
-#include "../../c/utility/crypto/crypto.h"
+#include "../../c/hmac.h"
+#include "../../c/rc4.h"
+#include "../../c/crypto.h"
 
 #ifdef _MSC_VER
 #   pragma warning(push)
@@ -126,7 +126,7 @@ namespace cpl {
                         return cpl::Err(cpl::Error(cpl::Error::NullPointer, CPL_FILE_AND_LINE));
                     }
                     auto instance = RC4();
-                    if (0 != RC4$$$Init(key, size, instance.sBox)) {
+                    if (0 != RC4$$$Init(instance.sBox, key, size)) {
                         return cpl::Err(cpl::Error(cpl::Error::InvalidArgument, "RC4$$$Init failed" CPL_FILE_AND_LINE));
                     }
                     instance.initialized = true;
@@ -144,7 +144,7 @@ namespace cpl {
                         return cpl::Err(cpl::Error(cpl::Error::InvalidArgument, "RC4 not initialized"));
                     }
                     outSize = inSize;
-                    if (0 != RC4$$$Crypto(sBox, inBuffer, inSize, outBuffer)) {
+                    if (0 != RC4$$$Crypto(outBuffer, inBuffer, inSize, sBox)) {
                         return cpl::Err(cpl::Error(cpl::Error::InvalidArgument, "RC4$$$Crypto failed" CPL_FILE_AND_LINE));
                     }
                     return {};
@@ -193,7 +193,7 @@ namespace cpl {
                         size = SHA256_BYTES;
                         return cpl::Err(cpl::Error(cpl::Error::OutOfRange, "Output buffer too small"));
                     }
-                    if (0 != SHA256$$$Final(&mContext, static_cast<uint8_t *>(buffer))) {
+                    if (0 != SHA256$$$Final(static_cast<uint8_t *>(buffer), &mContext)) {
                         return cpl::Err(cpl::Error(Errors::SHA256_, CPL_FILE_AND_LINE));
                     }
                     this->Reset();
@@ -268,7 +268,7 @@ namespace cpl {
                         size = SHA256::SHA256_BYTES;
                         return cpl::Err(cpl::Error(cpl::Error::OutOfRange, "Output buffer too small"));
                     }
-                    if (0 != HMAC256$$$Final(&mContext, static_cast<uint8_t *>(buffer))) {
+                    if (0 != HMAC256$$$Final(static_cast<uint8_t *>(buffer), &mContext)) {
                         return cpl::Err(cpl::Error(Errors::HMAC256_, CPL_FILE_AND_LINE));
                     }
                     updated = false;
@@ -335,10 +335,8 @@ namespace cpl {
                     // ciphertext, as two separate parts; the nonce goes in between.
                     auto *p = static_cast<uint8_t *>(outBuffer);
                     size_t encryptedSize = 0;
-                    const int32_t r00 = Crypto$$$Encrypt(
-                        this->key.data(), this->key.size(), nonce.data(),
-                        inBuffer, inSize,
-                        p, p + headerSize, &encryptedSize);
+                    const int32_t r00 = Crypto$$$Encrypt(p, p + headerSize, &encryptedSize, this->key.data(), this->key.size(), nonce.data(),
+                                  inBuffer, inSize);
                     if (0 != r00) {
                         return cpl::Err(cpl::Error(cpl::Error::InvalidArgument, "[X] Crypto$$$Encrypt failed" CPL_FILE_AND_LINE));
                     }
@@ -351,43 +349,27 @@ namespace cpl {
                     _Out_ void *outBuffer, _Out_ size_t &outSize,
                     _In_ const void *inBuffer, const _In_ size_t inSize
                 ) override {
-                    // 1. Validate arguments
+                                        // 1. Validate arguments
                     if (nullptr == inBuffer || nullptr == outBuffer) {
                         return cpl::Err(cpl::Error(cpl::Error::NullPointer, CPL_FILE_AND_LINE));
                     }
-                    // Check minimum input size
-                    constexpr size_t headerSize = SIGN_E_BYTES_LENGTH + SIGN_L_BYTES_LENGTH + NONCE_BYTES_LENGTH;
-                    if (inSize < headerSize) {
-                        return cpl::Err(cpl::Error(cpl::Error::InvalidArgument, "Input data too short"));
+                    // 2. Verify the two signatures, then decrypt. The C implementation reads nothing outside
+                    // the inSize bytes, and writes nothing to outBuffer before both signatures verify.
+                    const int32_t r = Crypto$$$DecryptStream(outBuffer, &outSize, this->key.data(), this->key.size(),
+                                                            inBuffer, inSize);
+                    if (0 == r) {
+                        return {};
                     }
-                    const auto *p = static_cast<const uint8_t *>(inBuffer);
-                    // 2. Decode the length field. The C decoder takes no size, so the stream is bounded here first.
-                    const auto r00 = cpl::codec::Length::Decode(Stream(p + headerSize, p + inSize));
-                    if (!r00) {
-                        return cpl::Err(cpl::Error(crypto::Errors::LENGTH_ENCODE_, CPL_FILE_AND_LINE));
-                    }
-                    const auto decodedLen = static_cast<size_t>(std::get<0>(r00.value()));
-                    const auto nBytes = static_cast<size_t>(std::get<1>(r00.value()));
-                    // 3. Validate the sizes: the length field and the ciphertext take the whole rest of the packet
-                    if (nBytes + decodedLen != inSize - headerSize) {
-                        return cpl::Err(cpl::Error(cpl::Error::InvalidArgument, "Invalid data size"));
-                    }
-                    // 4. Validate output buffer size
-                    if (outSize < decodedLen) {
-                        outSize = decodedLen;
+                    // A buffer that is too small gets the size that it needs.
+                    if (CCL_ERROR_ARGUMENT == r) {
                         return cpl::Err(cpl::Error(cpl::Error::OutOfRange, "Output buffer too small"));
                     }
-                    // 5. Verify signL and signE, then decrypt. The C implementation verifies both
-                    // signatures before it decrypts anything.
-                    const int32_t r01 = Crypto$$$Decrypt(
-                        this->key.data(), this->key.size(),
-                        p, p + SIGN_E_BYTES_LENGTH + SIGN_L_BYTES_LENGTH, p + headerSize,
-                        outBuffer, &outSize);
-                    if (0 != r01) {
+                    if (CRYPTO_ERROR_SIGNATURE == r) {
                         return cpl::Err(cpl::Error(cpl::Error::InvalidArgument,
                                                    "Signature verification failed" CPL_FILE_AND_LINE));
                     }
-                    return {};
+                    // The packet ends before its length field says, or holds more than that.
+                    return cpl::Err(cpl::Error(cpl::Error::InvalidArgument, "Input data too short"));
                 }
             };
         }

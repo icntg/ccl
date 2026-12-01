@@ -1,14 +1,14 @@
 cmake_minimum_required(VERSION 3.24)
 project(ccl_c C)
 
-# -- Language standard -----------------------------------------------------
+# -- Language standard --------------------------------------------------------------
 # C11: naion.h and the crypto layer use C99 declarations and types.
 # The GNU extensions stay on: on Linux naion.h falls back to syscall(), which the
 # strict ISO modes do not declare.
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 
-# -- Compilation options ---------------------------------------------------
+# -- Compilation options ------------------------------------------------------------
 if(MSVC)
     # Sources are utf-8 throughout; disable the unsafe-CRT warnings.
     add_compile_options(/utf-8 /D_CRT_SECURE_NO_WARNINGS)
@@ -18,32 +18,24 @@ endif()
 
 set(CMAKE_VERBOSE_MAKEFILE ON)
 
-# -- The library -----------------------------------------------------------
-# ccl_c is the whole C layer: the crypto block codec with its primitives (hash, rc4),
-# the codecs, naion, and the vendored cJSON and log.c.
-# naion/naion.c is the single translation unit that defines NAION_IMPLEMENTATION
-# (naion.h is a single-header library); the C++ layer links against it through ccl_c.
-add_library(ccl_c STATIC
-    utility/crypto/crypto.c
-    vendor/buffer/buffer.c
-    vendor/codec/base64.c
-    vendor/crypto/rc4/rc4.c
-    vendor/hash/hmac.c
-    vendor/hash/sha256.c
-    vendor/logger/log.c
-    vendor/cjson/cjson.c
-    naion/naion.c
-)
+# -- The library --------------------------------------------------------------------
+# ccl_c is the whole C layer. The libraries are headers, which ccl.h lists, and ccl.c is the one
+# translation unit that defines their implementations (CCL_IMPLEMENTATION, NAION_IMPLEMENTATION).
+# A program that does not use CMake compiles ccl.c and adds this directory to its include path.
+add_library(ccl_c STATIC ccl.c)
 target_include_directories(ccl_c PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 if(WIN32)
     # The system random provider of naion (CryptGenRandom).
     target_link_libraries(ccl_c PUBLIC advapi32)
+else()
+    # cJSON uses the math library.
+    target_link_libraries(ccl_c PUBLIC m)
 endif()
 
-# -- Tests -----------------------------------------------------------------
+# -- Tests --------------------------------------------------------------------------
 enable_testing()
 
-# ccl_test: the unit tests of the crypto layer (cutest). It exits with the number of failed tests.
+# ccl_test: the unit tests of the C layer (cutest). It exits with the number of failed tests.
 add_executable(ccl_test
     test/entry.c
     test/test_crypto.c

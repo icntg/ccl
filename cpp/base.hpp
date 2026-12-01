@@ -39,7 +39,7 @@
 #define PASS do{}while(false)
 #endif
 
-// The C layer (c/utility/macro.h) defines the same macros behind the same guards, whichever header comes first.
+// The C layer (c/macro.h) defines the same macros behind the same guards, whichever header comes first.
 #ifndef bzero
 #define bzero(ptr, size) memset(ptr, 0, size)
 #endif

@@ -1,8 +1,9 @@
 # ccl 构建与测试
 
-ccl 分两层。`c/` 是 C 层，编成静态库 `ccl_c`：加解密数据块（`utility/crypto`）、编码、散列和 rc4
-（`vendor`）、naion（`naion/naion.h`，STB 单头 C）以及 cJSON、log.c。`cpp/` 是 C++ 层：header-only 的
-公共库（Result API）加上它的测试，头文件通过 `../../c/` 引用 C 头文件，目标链接 `ccl_c`。
+ccl 分两层。`c/` 是 C 层，编成静态库 `ccl_c`。C 层的库都是头文件（`crypto.h`、`codec.h`、`sha256.h`、
+`hmac.h`、`rc4.h`、`buffer.h`、`naion/naion.h`，以及第三方的 `vendor/cjson.h` 和 `vendor/log.h`），`ccl.c`
+是唯一的源文件，它定义这些头文件的实现。`cpp/` 是 C++ 层：header-only 的公共库（Result API）加上它的
+测试，头文件通过 `../../c/` 引用 C 头文件，目标链接 `ccl_c`。
 
 测试用 [doctest](https://github.com/doctest/doctest)（`cpl_test`）、cutest（`ccl_test`）和 naion 自带的
 测试程序（`naion_test`）。
@@ -47,13 +48,13 @@ ctest --test-dir build --output-on-failure
 
 | 路径 | 内容 |
 |---|---|
-| `c/` | C 层，可单独构建 |
-| `c/naion/` | `naion.h`、`naion.c`（唯一的实现单元）、`PROTOCOL.md` 和 C 测试 |
+| `c/` | C 层：各个头文件和入口 `ccl.c`。这一层可以单独构建 |
+| `c/naion/` | `naion.h`、`PROTOCOL.md` 和 C 测试 |
 | `cpp/` | C++ 层：`base.hpp`、`strings.hpp`、`crypto.hpp`、`net.hpp`、`plugins.hpp` 等，`win32/`、`posix/`、`utility/` |
 | `cpp/naion/` | naion、base64、cert、der、pem 的 C++ 头文件 |
 
-使用 C++ 层的工程要带上 C 层：C++ 层没有需要编译的 `.cpp`，把 `c/CMakeLists.txt` 里 `ccl_c` 的源文件
-编进目标，或 `add_subdirectory` 之后链接 `ccl_c`。
+使用 C++ 层的工程要带上 C 层。C++ 层没有需要编译的 `.cpp`。你只需要编译 `c/ccl.c` 这一个文件，并把
+`c/` 加到头文件搜索路径里。如果你使用 CMake，你也可以在 `add_subdirectory` 之后链接 `ccl_c`。
 
 naion 的 Go 实现在 `cgl` 仓库的 `naion/` 目录，Python 实现在 `cpl` 仓库的 `naion/` 目录。跨语言测试是
 `cpl/naion/test/csm_test.py`，它用 `--c-dir` 和 `--go-dir`（或环境变量 `NAION_C_DIR`、`NAION_GO_DIR`）

@@ -303,4 +303,9 @@ CJSON_PUBLIC(void) cJSON_free(void *object);
 }
 #endif
 
+/* Single header form: the translation unit that defines CJSON_IMPLEMENTATION gets the implementation. */
+#if defined(CJSON_IMPLEMENTATION)
+#include "cjson.c"
+#endif
+
 #endif

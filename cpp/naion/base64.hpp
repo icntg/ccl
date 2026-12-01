@@ -23,11 +23,11 @@
 #include <string>
 
 #include "../base.hpp"
-#include "../../c/vendor/codec/base64.h"
+#include "../../c/codec.h"
 
 namespace cpl {
     namespace base64 {
-        // The codec is the C one (c/vendor/codec/base64.c) in its strict mode; the forms of text
+        // The codec is the C one (c/codec.h) in its strict mode; the forms of text
         // are as described at the top of this file.
         namespace impl {
             // Flags of the C codec for each form.

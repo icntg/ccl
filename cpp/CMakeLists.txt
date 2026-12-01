@@ -74,7 +74,7 @@ if(CPL_BUILD_WIN32_TESTS AND WIN32)
 endif()
 
 # -- Build the executables -------------------------------------------------
-# naion is a single-header library whose one implementation unit (c/naion/naion.c) is part of ccl_c.
+# naion is a single-header library; its implementation unit is c/ccl.c, the entry of the C layer.
 add_executable(cpl_test ${CPL_TEST_SOURCES})
 target_include_directories(cpl_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(cpl_test PRIVATE ccl_c)

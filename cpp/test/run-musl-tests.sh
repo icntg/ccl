@@ -65,19 +65,16 @@ if [ -n "$STANDALONE" ]; then
     SOURCES=""
     for f in $STANDALONE; do SOURCES="$SOURCES /src/$f"; done
     echo "==> compile directly: $STANDALONE"
-    # The C layer (the sources of ccl_c) is compiled as C first; the C++ tests link against it.
+    # The C layer is compiled as C first: ccl.c is its one entry. The C++ tests link against it.
     mkdir -p /tmp/c
-    for f in utility/crypto/crypto.c vendor/buffer/buffer.c vendor/codec/base64.c vendor/crypto/rc4/rc4.c \
-             vendor/hash/hmac.c vendor/hash/sha256.c vendor/logger/log.c vendor/cjson/cjson.c naion/naion.c; do
-        gcc -std=c11 -O2 -I/src/c -c "/src/c/$f" -o "/tmp/c/$(echo "$f" | tr '/' '_').o"
-    done
+    gcc -std=c11 -O2 -I/src/c -c /src/c/ccl.c -o /tmp/c/ccl.o
     # The first pass shows the diagnostics; the second pass fails the script when the compile fails.
     # shellcheck disable=SC2086
     g++ -std=c++11 -Wall -Wextra -Wno-unused-parameter -I/src/cpp -o /tmp/standalone_test \
-        /src/cpp/test/entry.cpp $SOURCES /tmp/c/*.o 2>&1 | grep -E 'error' | head -40 || true
+        /src/cpp/test/entry.cpp $SOURCES /tmp/c/ccl.o -lm 2>&1 | grep -E 'error' | head -40 || true
     # shellcheck disable=SC2086
     g++ -std=c++11 -Wall -Wextra -Wno-unused-parameter -I/src/cpp -o /tmp/standalone_test \
-        /src/cpp/test/entry.cpp $SOURCES /tmp/c/*.o 2>/dev/null
+        /src/cpp/test/entry.cpp $SOURCES /tmp/c/ccl.o -lm 2>/dev/null
     echo "==> run"
     # shellcheck disable=SC2086
     /tmp/standalone_test $TEST_ARGS

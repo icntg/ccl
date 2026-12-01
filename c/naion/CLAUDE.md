@@ -22,11 +22,10 @@ There is no build system. The library follows the STB single-header pattern:
 
 All other translation units simply `#include "naion.h"` without the `#define`.
 
-Compile with any C99 or C++ compiler. No special flags required. Example:
-
-```bash
-gcc -o myapp myapp.c naion.c
-```
+Compile with any C99 or C++ compiler. No special flags are required. In the ccl repository, `c/ccl.c` is the
+translation unit that defines `NAION_IMPLEMENTATION`; it also defines the implementations of the other headers
+of the C layer. A program that uses naion on its own defines `NAION_IMPLEMENTATION` in one of its own
+translation units, as in the example above.
 
 The legacy `csm.h`/`csm.c` have been **removed** — their functionality was merged into `naion.h`. Code that used CSM should switch from `csm_*` symbols to `naion_csm_*` and `#include "naion.h"`.
 

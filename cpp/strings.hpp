@@ -3,8 +3,8 @@
 
 #include <cinttypes>
 #include "base.hpp"
-#include "../../c/utility/crypto/crypto.h" // the length codec of the C layer
-#include "../../c/vendor/codec/base64.h"
+#include "../../c/crypto.h" // the length codec of the crypto block
+#include "../../c/codec.h"
 #include <string>
 #include <vector>
 #include <cstdarg>
@@ -32,7 +32,7 @@ namespace cpl {
 
     namespace codec {
         // hexlify test pass
-        // Both codecs are implemented in the C layer (c/vendor/codec/base64.c); the classes keep the
+        // Both codecs are implemented in the C layer (c/codec.h); the classes keep the
         // C++ interface, its error codes and the forms of text each one accepts.
         class Hex final {
         public:
@@ -167,7 +167,7 @@ namespace cpl {
             static Result<Stream> Encode(_In_ const int64_t length) {
                 uint8_t buffer[8] = {};
                 size_t nBytes = 0;
-                if (0 != Crypto$$$EncodeInteger(length, buffer, &nBytes)) {
+                if (0 != Crypto$$$EncodeInteger(buffer, &nBytes, length)) {
                     auto es = cpl::strings::Format(
                         "[X] input length [%" PRId64 "] is out of range" CPL_FILE_AND_LINE, length
                     );
@@ -186,34 +186,12 @@ namespace cpl {
                 if (stream.empty()) {
                     return cpl::Err(cpl::Error(cpl::Error::NoData, CPL_FILE_AND_LINE));
                 }
-                // Size of the length field, from the leading bits of its first byte. The C decoder
-                // takes no size and reads the whole field, so the stream is checked against that
-                // size here first.
-                uint8_t nBytes = 0;
-                const uint8_t header = stream[0];
-                if (stream[0] >> 7 == 0) {
-                    nBytes = 1;
-                } else {
-                    for (size_t i = 0; i < 7; i++) {
-                        const size_t rn = 7 - i;
-                        if (((header >> rn) & 1u) == 0u) {
-                            nBytes = i;
-                            break;
-                        }
-                    }
-                    if (nBytes == 0) {
-                        return cpl::Err(cpl::Error(strings::Errors::DecodeLengthAsUTF8,
-                                                   "Invalid UTF-8 length prefix" CPL_FILE_AND_LINE));
-                    }
-                }
-                if (stream.size() < nBytes) {
-                    return cpl::Err(cpl::Error(cpl::Error::OutOfRange,
-                                               "Insufficient bytes for length field" CPL_FILE_AND_LINE));
-                }
+                // The C decoder reads no more than the bytes of the stream.
                 int64_t decodedLength = 0;
                 size_t used = 0;
-                if (0 != Crypto$$$DecodeInteger(stream.data(), &decodedLength, &used)) {
-                    return cpl::Err(cpl::Error(cpl::Error::InvalidArgument, "Invalid continuation byte"));
+                if (0 != Crypto$$$DecodeInteger(&decodedLength, &used, stream.data(), stream.size())) {
+                    return cpl::Err(cpl::Error(strings::Errors::DecodeLengthAsUTF8,
+                                               "Invalid UTF-8 length prefix" CPL_FILE_AND_LINE));
                 }
                 return std::tuple<int64_t, uint8_t>{decodedLength, static_cast<uint8_t>(used)};
             }
