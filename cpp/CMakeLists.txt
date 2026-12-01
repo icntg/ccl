@@ -9,6 +9,12 @@ set(CMAKE_CXX_STANDARD 11)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+# The C++ headers include the C headers as "c/xxx.h", so the repository root is on the include path
+# next to this directory. The headers do not use "../../c/xxx.h": gcc resolves a relative include
+# from the directory of the file as it was opened, and that path does not survive a test that opens
+# the header as "../strings.hpp".
+set(CCL_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/..)
+
 # -- Compilation options ---------------------------------------------------
 if(MSVC)
     # Sources use utf-8 throughout; disable the unsafe-CRT warnings.
@@ -64,7 +70,7 @@ endif()
 # -- Build the executables -------------------------------------------------
 # naion is a single-header library; its implementation unit is c/ccl.c, the entry of the C layer.
 add_executable(cpl_test ${CPL_TEST_SOURCES})
-target_include_directories(cpl_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(cpl_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CCL_ROOT})
 target_link_libraries(cpl_test PRIVATE ccl_c)
 
 # -- The certificate demo --------------------------------------------------
@@ -72,7 +78,7 @@ target_link_libraries(cpl_test PRIVATE ccl_c)
 # end: a self-signed root, an intermediate issued by it, the chain and a signed
 # configuration token, written as PEM and jwt files into the working directory.
 add_executable(cert_demo demo/cert_demo.cpp)
-target_include_directories(cert_demo PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(cert_demo PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CCL_ROOT})
 target_link_libraries(cert_demo PRIVATE ccl_c)
 
 if(WIN32)

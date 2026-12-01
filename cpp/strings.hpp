@@ -3,8 +3,8 @@
 
 #include <cinttypes>
 #include "base.hpp"
-#include "../../c/crypto.h" // the length codec of the crypto block
-#include "../../c/codec.h"
+#include "c/crypto.h" // the length codec of the crypto block
+#include "c/codec.h"
 #include <string>
 #include <vector>
 #include <cstdarg>

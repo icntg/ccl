@@ -23,7 +23,7 @@
 #include <string>
 
 #include "../base.hpp"
-#include "../../c/codec.h"
+#include "c/codec.h"
 
 namespace cpl {
     namespace base64 {

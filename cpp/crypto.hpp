@@ -20,9 +20,9 @@
 #include "base.hpp"
 
 // The primitives are implemented once, in the C layer; the classes below keep the C++ interface on top of it.
-#include "../../c/hmac.h"
-#include "../../c/rc4.h"
-#include "../../c/crypto.h"
+#include "c/hmac.h"
+#include "c/rc4.h"
+#include "c/crypto.h"
 
 #ifdef _MSC_VER
 #   pragma warning(push)

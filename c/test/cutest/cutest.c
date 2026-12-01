@@ -1,4 +1,6 @@
+#if defined(_MSC_VER)
 #pragma   warning(disable:4996)
+#endif
 #include <assert.h>
 #include <setjmp.h>
 #include <stdlib.h>
@@ -6,7 +8,7 @@
 #include <string.h>
 #include <math.h>
 
-#include "CuTest.h"
+#include "cutest.h"
 
 /*-------------------------------------------------------------------------*
  * CuStr

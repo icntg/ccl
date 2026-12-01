@@ -1,6 +1,7 @@
 #include <string.h>
 #include "cutest/cutest.h"
 
+#include "../codec.h"
 #include "../crypto.h"
 
 // The bytes of a string literal, without its terminator.

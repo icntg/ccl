@@ -9,7 +9,7 @@
 #include "../base.hpp"
 #include "../strings.hpp"
 #include "../crypto.hpp"
-#include "../../c/naion/naion.h"
+#include "c/naion/naion.h"
 
 namespace cpl {
     namespace naion {
