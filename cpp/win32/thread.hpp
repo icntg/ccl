@@ -12,7 +12,7 @@ using namespace std;
 // cpl has zero external-logger dependency. The legacy thread.hpp used
 // ../../ccl-del/vendor/logger/log.h (a path outside this repo that no longer
 // exists). Fatal thread-creation failures still need to surface a diagnostic
-// before exit(), so we route them through OutputDebugStringA — the same native
+// before exit(), so we route them through OutputDebugStringA - the same native
 // debug sink sys.hpp's LOG_D uses. No new dependency is introduced.
 namespace cpl {
     namespace sys {

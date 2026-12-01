@@ -1,4 +1,4 @@
-// utility/strings.hpp — thin re-export of the top-level strings.hpp.
+// utility/strings.hpp - thin re-export of the top-level strings.hpp.
 //
 // Per "keep only one base.hpp", the duplicate cpl::Error / Format / etc. that this
 // file used to define (with an identical include guard) is removed; it now just

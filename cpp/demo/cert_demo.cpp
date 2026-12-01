@@ -108,7 +108,7 @@ namespace {
 int main() {
     std::printf("cert_demo: the certificate and configuration flow of cpl\n\n");
 
-    // ── 1. the root key ─────────────────────────────────────────────────────────
+    // -- 1. the root key ---------------------------------------------------------
     cpl::cert::PrivateKey rootKey;
     if (FileExists("root.key")) {
         std::string text;
@@ -133,7 +133,7 @@ int main() {
     }
     PrintKey("root public key", rootKey.PublicKey());
 
-    // ── 2. the self-signed root certificate ────────────────────────────────────
+    // -- 2. the self-signed root certificate ------------------------------------
     cpl::cert::Certificate rootCert;
     if (FileExists("root.crt")) {
         std::string text;
@@ -181,7 +181,7 @@ int main() {
         }
     }
 
-    // ── 3 and 4. the intermediate, issued by the root ───────────────────────────
+    // -- 3 and 4. the intermediate, issued by the root ---------------------------
     cpl::cert::PrivateKey interKey;
     {
         const auto generated = cpl::cert::PrivateKey::Generate();
@@ -225,7 +225,7 @@ int main() {
         }
     }
 
-    // ── 5. the chain, as DER and as PEM, read back ──────────────────────────────
+    // -- 5. the chain, as DER and as PEM, read back ------------------------------
     cpl::cert::Certificate intermediate;
     cpl::cert::CertificateChain chain;
     {
@@ -269,7 +269,7 @@ int main() {
         }
     }
 
-    // ── 6. a device asks the CA for a certificate ──────────────────────────────
+    // -- 6. a device asks the CA for a certificate ------------------------------
     {
         // The client side: a fresh key and a certificate request for it. The request
         // carries the name and the public key of the device, its wish for keyUsage,
@@ -337,7 +337,7 @@ int main() {
         }
     }
 
-    // ── 7. the configuration token, signed by the intermediate ─────────────────
+    // -- 7. the configuration token, signed by the intermediate -----------------
     std::string token;
     {
         // The production form: x5c carries the leaf alone, the trust anchor is the
@@ -378,7 +378,7 @@ int main() {
         }
     }
 
-    // ── 8. the token verified with the root ─────────────────────────────────────
+    // -- 8. the token verified with the root -------------------------------------
     {
         cpl::config::JsonConfig config;
         cpl::config::VerifyOptions options;
@@ -392,7 +392,7 @@ int main() {
         std::printf("    payload: %s\n", config.Payload().c_str());
     }
 
-    // ── 9. three tokens the verifier refuses ───────────────────────────────────
+    // -- 9. three tokens the verifier refuses -----------------------------------
     {
         cpl::config::JsonConfig config;
         cpl::config::VerifyOptions options;

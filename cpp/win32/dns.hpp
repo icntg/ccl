@@ -58,7 +58,7 @@ namespace cpl {
                         // cpl::net::ipv4 uses host byte order internally, so
                         // we convert via cpl::net::ipv4::TransEndian (equivalent to ntohl, but avoids
                         // the static-linking dependency on Ws2_32.lib that calling ntohl directly would
-                        // introduce — the ifw terminal only loads Ws2_32 dynamically, not its import library).
+                        // introduce - the ifw terminal only loads Ws2_32 dynamically, not its import library).
                         ip = cpl::net::ipv4::TransEndian(sa->sin_addr.s_addr);
                         break;
                     }

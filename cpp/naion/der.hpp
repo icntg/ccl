@@ -319,7 +319,7 @@ namespace cpl {
             return true;
         }
 
-        // ── Writer ─────────────────────────────────────────────────────────────────────
+        // -- Writer ---------------------------------------------------------------------
 
         // One element from its identifier octet and its content octets, with the shortest
         // form of the length.

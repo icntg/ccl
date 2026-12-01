@@ -1,7 +1,7 @@
 //go:build ignore
 
 /*
- * naion test harness — zero-dependency test for the naion single-header crypto
+ * naion test harness - zero-dependency test for the naion single-header crypto
  * library. Implements the test plan in ../test01.md.
  *
  * Build (default, all four layers, no XSalsa20):
@@ -146,7 +146,7 @@ static unsigned char g_buf_b[MAX_LADDER + 64];
 static unsigned char g_buf_c[MAX_LADDER + 64];
 
 /* ========================================================================= */
-/* Section 0 — Utility functions                                              */
+/* Section 0 - Utility functions                                              */
 /* naion_memcmp / naion_is_zero / naion_verify_32 / naion_memzero            */
 /* ========================================================================= */
 
@@ -255,7 +255,7 @@ static int test_memzero(void)
 }
 
 /* ========================================================================= */
-/* Section 1 — Layer 1 (NAION_LAYER_SYMM)                                     */
+/* Section 1 - Layer 1 (NAION_LAYER_SYMM)                                     */
 /* ========================================================================= */
 #if NAION_LAYER_SYMM
 
@@ -653,7 +653,7 @@ static int test_stream_errors_null(void)
 #endif /* NAION_LAYER_SYMM */
 
 /* ========================================================================= */
-/* Section 2 — Layer 2 (NAION_LAYER_AEAD)                                     */
+/* Section 2 - Layer 2 (NAION_LAYER_AEAD)                                     */
 /* ========================================================================= */
 #if NAION_LAYER_AEAD
 
@@ -1049,7 +1049,7 @@ static int test_aead_ietf_empty_msg(void)
     TEST_END();
 }
 
-/* T2.12 — determinism + round-trip with a libsodium-style fixed vector. */
+/* T2.12 - determinism + round-trip with a libsodium-style fixed vector. */
 static int test_aead_ietf_vs_libsodium(void)
 {
     static const unsigned char key[32] = {
@@ -1475,7 +1475,7 @@ static int test_box_afternm_errors(void)
     TEST_END();
 }
 
-/* T2.27 — secretbox delegates to easy_afternm: identical output. */
+/* T2.27 - secretbox delegates to easy_afternm: identical output. */
 static int test_secretbox_delegates_to_afternm(void)
 {
     static const size_t mlens[] = { 0, 32, 256 };
@@ -1498,7 +1498,7 @@ static int test_secretbox_delegates_to_afternm(void)
 #endif /* NAION_LAYER_AEAD */
 
 /* ========================================================================= */
-/* Section 3 — Layer 3 (NAION_LAYER_CSM)                                      */
+/* Section 3 - Layer 3 (NAION_LAYER_CSM)                                      */
 /* ========================================================================= */
 #if NAION_LAYER_CSM
 
@@ -3998,7 +3998,7 @@ static int test_csm_cross_language_vectors(void)
 #endif /* NAION_LAYER_CSM */
 
 /* ========================================================================= */
-/* Section 4 — Layer 4 (NAION_LAYER_CSM_CA)                                   */
+/* Section 4 - Layer 4 (NAION_LAYER_CSM_CA)                                   */
 /* ========================================================================= */
 #if NAION_LAYER_CSM_CA
 
@@ -4791,7 +4791,7 @@ static int test_csm_ca_cross_language_vectors(void)
 #endif /* NAION_LAYER_CSM_CA */
 
 /* ========================================================================= */
-/* Section 4C — CSM-Session (Layer 5, ephemeral-ephemeral DH, PFS)          */
+/* Section 4C - CSM-Session (Layer 5, ephemeral-ephemeral DH, PFS)          */
 /* ========================================================================= */
 #if NAION_LAYER_CSM_SESSION
 
@@ -4848,7 +4848,7 @@ static int test_csm_sess_constants(void)
     TEST_END();
 }
 
-/* T5.4 — CLIENT_HELLO structure: xpk(32) || ed_pk(32) || sig(64) */
+/* T5.4 - CLIENT_HELLO structure: xpk(32) || ed_pk(32) || sig(64) */
 static int test_csm_sess_client_hello(void)
 {
     naion_csm_sess_client c;
@@ -4868,7 +4868,7 @@ static int test_csm_sess_client_hello(void)
     TEST_END();
 }
 
-/* T5.5 — full 1-RTT handshake helper used by the traffic tests below. */
+/* T5.5 - full 1-RTT handshake helper used by the traffic tests below. */
 static void sess_handshake_pair(naion_csm_sess_client *c, naion_csm_sess_server *s)
 {
     unsigned char cseed[32], sseed[32], ca_seed[32], ca_pk[32], ca_sig[64];
@@ -4912,7 +4912,7 @@ static int test_csm_sess_handshake_flow(void)
     TEST_END();
 }
 
-/* T5.7 — bad CLIENT_HELLO must not allocate any server session state. */
+/* T5.7 - bad CLIENT_HELLO must not allocate any server session state. */
 static int test_csm_sess_server_handshake_reject(void)
 {
     naion_csm_sess_client c;
@@ -4958,7 +4958,7 @@ static int test_csm_sess_server_handshake_reject(void)
     TEST_END();
 }
 
-/* T5.8 — client_finish certificate-chain verification. */
+/* T5.8 - client_finish certificate-chain verification. */
 static int test_csm_sess_client_finish_reject(void)
 {
     naion_csm_sess_client c;
@@ -4994,7 +4994,7 @@ static int test_csm_sess_client_finish_reject(void)
     TEST_END();
 }
 
-/* T5.9 — bidirectional traffic over the session key, no per-packet DH. */
+/* T5.9 - bidirectional traffic over the session key, no per-packet DH. */
 static int test_csm_sess_full_flow(void)
 {
     static const size_t plens[] = { 1, 32, 256, NAION_CSM_SESS_MAX_CLIENT_PAYLOAD_BYTES };
@@ -5098,7 +5098,7 @@ static int test_csm_sess_wipe(void)
     TEST_END();
 }
 
-/* T5.13 — verify-then-decrypt: any tamper (sig / nonce / mac / ct) is rejected. */
+/* T5.13 - verify-then-decrypt: any tamper (sig / nonce / mac / ct) is rejected. */
 static int test_csm_sess_tamper(void)
 {
     naion_csm_sess_client c;
@@ -5199,7 +5199,7 @@ static int test_csm_sess_null_errors(void)
 #endif /* NAION_LAYER_CSM_SESSION */
 
 /* ========================================================================= */
-/* Section 5 — NAION_XSALSA20 (optional)                                      */
+/* Section 5 - NAION_XSALSA20 (optional)                                      */
 /* ========================================================================= */
 #if NAION_XSALSA20
 
@@ -5547,7 +5547,7 @@ static int test_generic_box_dispatch_toggle(void)
 #endif /* NAION_XSALSA20 */
 
 /* ========================================================================= */
-/* Section 6 — Large-buffer tests (gated behind --full)                       */
+/* Section 6 - Large-buffer tests (gated behind --full)                       */
 /* ========================================================================= */
 
 static int g_full = 0;

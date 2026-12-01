@@ -74,7 +74,7 @@ extern "C" {
 typedef void (*naion_random_provider_fn)(void * const buf, const size_t size);
 
 /* ========================================================================= */
-/* Layer 1 — NAION_LAYER_SYMM (hash + stream cipher + RNG)                   */
+/* Layer 1 - NAION_LAYER_SYMM (hash + stream cipher + RNG)                   */
 /* ========================================================================= */
 #if NAION_LAYER_SYMM
 
@@ -143,7 +143,7 @@ int naion_stream_xchacha20_xor_ic(unsigned char *c, const unsigned char *m,
 #endif /* NAION_LAYER_SYMM */
 
 /* ========================================================================= */
-/* Layer 2 — NAION_LAYER_AEAD (AEAD-IETF + secretbox + symmetric box core)  */
+/* Layer 2 - NAION_LAYER_AEAD (AEAD-IETF + secretbox + symmetric box core)  */
 /* ========================================================================= */
 #if NAION_LAYER_AEAD
 
@@ -282,7 +282,7 @@ int naion_box_curve25519xchacha20poly1305_open_easy_afternm(
 #endif /* NAION_LAYER_AEAD */
 
 /* ========================================================================= */
-/* Layer 3 — NAION_LAYER_CSM (X25519/KX/Box + Ed25519 + CSM)                */
+/* Layer 3 - NAION_LAYER_CSM (X25519/KX/Box + Ed25519 + CSM)                */
 /* ========================================================================= */
 #if NAION_LAYER_CSM
 
@@ -508,7 +508,7 @@ int naion_sign_ed25519_sk_to_curve25519(unsigned char *curve25519_sk,
                                          const unsigned char *ed25519_sk);
 
 /* ------------------------------------------------------------------------- */
-/* CSM — client/server secure messaging (client holds server public key)     */
+/* CSM - client/server secure messaging (client holds server public key)     */
 /* Identical packet layout to the former csm.h. See PROTOCOL.md.             */
 /* ------------------------------------------------------------------------- */
 
@@ -527,7 +527,7 @@ enum {
 #define NAION_CSM_MAX_UDP_DATAGRAM_BYTES 1024U
 
 /*
- * nonce mode — the nonce_mode argument of the naion_csm_*_ex() functions.
+ * nonce mode - the nonce_mode argument of the naion_csm_*_ex() functions.
  *
  * NAION_CSM_NONCE_DERIVED (compact mode):
  *   nonce = HChaCha20(shared, "naion.csm.nonce.")[0..23], where shared is the
@@ -687,7 +687,7 @@ int naion_csm_server_encrypt_ex(
 #endif /* NAION_LAYER_CSM */
 
 /* ========================================================================= */
-/* Layer 4 — NAION_LAYER_CSM_CA (CSM + CA-certificate handshake)            */
+/* Layer 4 - NAION_LAYER_CSM_CA (CSM + CA-certificate handshake)            */
 /* ========================================================================= */
 #if NAION_LAYER_CSM_CA
 
@@ -778,7 +778,7 @@ void naion_csm_ca_server_wipe(naion_csm_ca_server *server);
 #endif /* NAION_LAYER_CSM_CA */
 
 /* ========================================================================= */
-/* Layer 5 — NAION_LAYER_CSM_SESSION (ephemeral-ephemeral session DH, PFS)   */
+/* Layer 5 - NAION_LAYER_CSM_SESSION (ephemeral-ephemeral session DH, PFS)   */
 /* ========================================================================= */
 #if NAION_LAYER_CSM_SESSION
 /*
@@ -790,7 +790,7 @@ void naion_csm_ca_server_wipe(naion_csm_ca_server *server);
  * Packet overhead drops to 104 bytes (sig || nonce || mac || ct).
  *
  * See naion/plan03.md for the full design.  Session table / DoS bookkeeping is
- * deliberately left to the application layer (plan03 §2.3).
+ * deliberately left to the application layer (plan03 section 2.3).
  */
 
 #define NAION_CSM_SESS_CLIENT_HELLO_BYTES    128U  /* xpk(32) || ed_pk(32) || sig(64) */
@@ -3531,7 +3531,7 @@ naion_stream_xchacha20_xor_ic(unsigned char *c, const unsigned char *m,
 #endif /* NAION_LAYER_SYMM */
 
 /* ========================================================================= */
-/* Layer 2 implementations — AEAD-IETF + secretbox + box symmetric core    */
+/* Layer 2 implementations - AEAD-IETF + secretbox + box symmetric core    */
 /* ========================================================================= */
 #if NAION_LAYER_AEAD
 
@@ -4044,7 +4044,7 @@ naion_secretbox_xsalsa20poly1305_open_detached(unsigned char *m,
 #endif /* NAION_LAYER_AEAD */
 
 /* ========================================================================= */
-/* Layer 3 implementations — X25519/KX + asymmetric box + Ed25519 + CSM    */
+/* Layer 3 implementations - X25519/KX + asymmetric box + Ed25519 + CSM    */
 /* ========================================================================= */
 #if NAION_LAYER_CSM
 
@@ -5766,7 +5766,7 @@ int naion_csm_server_encrypt(
 #endif /* NAION_LAYER_CSM */
 
 /* ========================================================================= */
-/* Layer 4 implementations — CSM + CA-certificate handshake                */
+/* Layer 4 implementations - CSM + CA-certificate handshake                */
 /* ========================================================================= */
 #if NAION_LAYER_CSM_CA
 
@@ -6020,7 +6020,7 @@ void naion_csm_ca_server_wipe(naion_csm_ca_server *server) {
 #endif /* NAION_LAYER_CSM_CA */
 
 /* ========================================================================= */
-/* Layer 5 implementations — CSM-Session (ephemeral-ephemeral DH, PFS)      */
+/* Layer 5 implementations - CSM-Session (ephemeral-ephemeral DH, PFS)      */
 /* ========================================================================= */
 #if NAION_LAYER_CSM_SESSION
 
@@ -6085,7 +6085,7 @@ void naion_csm_sess_server_wipe(naion_csm_sess_server *server) {
  * Derive the session AEAD key from the ephemeral X25519 shared secret.
  * naion_box_curve25519xchacha20poly1305_beforenm computes
  *   HChaCha20(X25519(my_xsk, peer_xpk), zero_nonce)
- * which matches the plan03 §4.5 session_aead_key definition exactly.
+ * which matches the plan03 section 4.5 session_aead_key definition exactly.
  */
 static int
 naion_csm_sess_derive_aead_key(uint8_t aead_key[NAION_CSM_SESS_SESSION_AEAD_KEY_BYTES],
@@ -6144,7 +6144,7 @@ __FREE__:
  *
  * Verifies the CLIENT_HELLO signature over client_session_xpk with
  * client_ed_pk first; on failure the server state is left untouched (no session
- * allocation, plan03 §1.1 step 4 / §6.1).
+ * allocation, plan03 section 1.1 step 4 / section 6.1).
  */
 int naion_csm_sess_server_handshake(
     naion_csm_sess_server *server,

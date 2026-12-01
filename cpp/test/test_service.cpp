@@ -3,7 +3,7 @@
 // service.hpp exposes Windows Service Control Manager wrappers (Install /
 // Uninstall / WindowsService). These require administrator privileges and a
 // real service host to exercise at runtime, so this file only ensures the
-// header compiles cleanly into the test binary — catching regressions like the
+// header compiles cleanly into the test binary - catching regressions like the
 // phantom-include bug that previously slipped through. Runtime tests would need
 // a dedicated service fixture and are out of scope.
 #include "../vendor/doctest/doctest.hpp"

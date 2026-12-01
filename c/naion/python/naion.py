@@ -1,4 +1,4 @@
-"""naion.py — single-file, byte-compatible Python port of naion.h.
+"""naion.py - single-file, byte-compatible Python port of naion.h.
 
 Provides BLAKE2b (generichash), XChaCha20 stream/AEAD, secretbox, X25519/Box,
 Ed25519, KX and the CSM/CSM-CA secure messaging layers, plus an optional

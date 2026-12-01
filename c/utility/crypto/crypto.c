@@ -20,12 +20,12 @@ static int32_t calcKeys(
         retCode = EADDRNOTAVAIL;
         goto __ERROR__;
     }
-    // 计算加密key
+    // The encryption key.
     retCode = hmac256(inNonce, SIZE_NONCE, inSecret, inSecretSize, outEncKey);
     if (0 != retCode) {
         goto __ERROR__;
     }
-    // 计算校验key
+    // The verification key.
     retCode = hmac256(inSecret, inSecretSize, inNonce, SIZE_NONCE, outMacKey);
     if (0 != retCode) {
         goto __ERROR__;
@@ -39,10 +39,11 @@ __FREE__:
 }
 
 /**
- * 不安全的随机字节生成函数。在缺少系统随机数支持的情况下使用。
- * 随机数种子 依赖 1.当前时间；2.外部传入的buffer参数地址；3.buffer前四字节的内容；4.size的地址和内容
- * buffer参数地址有可能在栈上，也可能在堆里，也可能在全局变量中。
- * 总之一切是为了增加随机性。
+ * Generates random bytes without a source of entropy. It is the fallback for a system that has none.
+ * The seed mixes: 1. the current time; 2. the address of the buffer; 3. the first four bytes of the
+ * buffer; 4. the address and the value of size.
+ * The buffer may sit on the stack, on the heap or in a global.
+ * All of it only adds variety to the output.
  * @param buffer
  * @param size
  * @return
@@ -139,7 +140,7 @@ int32_t Crypto$$$Encrypt(
         goto __ERROR__;
     }
 
-    // 计算 HashL
+    // HashL
     HMAC256_Context ctx;
     memset(&ctx, 0, sizeof(HMAC256_Context));
     retCode = HMAC256$$$Init(&ctx, macKey, SIZE_HMAC32);
@@ -161,7 +162,7 @@ int32_t Crypto$$$Encrypt(
         goto __ERROR__;
     }
 
-    // 计算 HashE
+    // HashE
     retCode = HMAC256$$$Init(&ctx, macKey, SIZE_HMAC32);
     retCode |= HMAC256$$$Update(&ctx, hash_l, SIZE_HMAC8);
     retCode |= HMAC256$$$Update(&ctx, inNonce, SIZE_NONCE);
@@ -191,7 +192,7 @@ int32_t Crypto$$$Decrypt(
 ) {
     int32_t retCode;
     if (NULL == outMessage && NULL != outMessageSize && NULL != inEncodedSizeAndEncrypted) {
-        // 只提取长度信息
+        // Only the length is wanted.
         size_t nLengthBytes;
         int64_t encryptedSize;
         retCode = Crypto$$$DecodeInteger(inEncodedSizeAndEncrypted, &encryptedSize, &nLengthBytes);
@@ -230,7 +231,7 @@ int32_t Crypto$$$Decrypt(
         goto __ERROR__;
     }
 
-    // 校验 Hash-L
+    // Verify Hash-L
     memset(&ctx, 0, sizeof(HMAC256_Context));
     HMAC256$$$Init(&ctx, macKey, SIZE_HMAC32);
     HMAC256$$$Update(&ctx, inNonce, SIZE_NONCE);
@@ -242,7 +243,7 @@ int32_t Crypto$$$Decrypt(
         goto __ERROR__;
     }
 
-    // 校验 Hash-E
+    // Verify Hash-E
     memset(&ctx, 0, sizeof(HMAC256_Context));
     HMAC256$$$Init(&ctx, macKey, SIZE_HMAC32);
     HMAC256$$$Update(&ctx, pl, SIZE_HMAC8);

@@ -1,4 +1,4 @@
-// Tests for cpl::plugins — the ifw plugin contract (package parsing).
+// Tests for cpl::plugins - the ifw plugin contract (package parsing).
 //
 // Previously plugins.hpp had zero test coverage, which let the enum-migration
 // regression (Error::FileOpen.i64 on an enum value) slip through to ifw. This
@@ -60,7 +60,7 @@ TEST_SUITE("cpl::plugins config parsing") {
 }
 
 TEST_SUITE("cpl::plugins package loading") {
-    // A throwaway CA public key (32 bytes of zeros) — we only exercise the
+    // A throwaway CA public key (32 bytes of zeros) - we only exercise the
     // file-open error path, no signature verification happens here.
     static const uint8_t kDummyCaKey[32] = {0};
 

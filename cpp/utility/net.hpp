@@ -1,4 +1,4 @@
-// utility/net.hpp — Win32-native networking helpers used by win32/api.hpp.
+// utility/net.hpp - Win32-native networking helpers used by win32/api.hpp.
 //
 // Per "move the iphlpapi-related code into win32-specific code": the platform-independent IPv4 parsing
 // (AddressRange, IPStringToUINT32, etc.) now lives in the top-level net.hpp with
@@ -29,7 +29,7 @@ using namespace std;
 
 namespace cpl {
     namespace win32 {
-        // Native string flavour — api.hpp hand-written entities call
+        // Native string flavour - api.hpp hand-written entities call
         // UINT32ToIPString(...).data() and expect a std::string. Defined in
         // cpl::win32 so unqualified lookup inside cpl::win32 prefers it over
         // the top-level cpl::net::ipv4::UINT32ToIPString (Result<string>).

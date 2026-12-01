@@ -22,7 +22,7 @@ TEST_SUITE("sys::utility::session multi-session launchers") {
         // = FALSE so the current session is included (otherwise the explorer
         // enumeration might find nothing to act on in a single-user test box).
         const auto r = ExecuteCommandsInActiveSessions("cmd /c exit 0", FALSE, 6);
-        // We don't assert success — on a service/non-interactive session the
+        // We don't assert success - on a service/non-interactive session the
         // token duplication may fail. We only assert it didn't crash and
         // returned a well-formed Result.
         // only asserting it returns without crashing
@@ -34,7 +34,7 @@ TEST_SUITE("sys::utility::session multi-session launchers") {
     }
 
     TEST_CASE("ExecuteCommandsInActiveSessions with exceptCurrentSession=TRUE") {
-        // Skip the current session — on a single-user box this usually finds
+        // Skip the current session - on a single-user box this usually finds
         // nothing to act on, but must still return cleanly.
         const auto r = ExecuteCommandsInActiveSessions("cmd /c exit 0", TRUE, 6);
         // only asserting it returns without crashing

@@ -21,7 +21,7 @@ using namespace cpl;
 using namespace cpl::sys::crypto;
 
 // Helper: a buffer filled with a CSPRNG should contain some non-zero bytes.
-// (We don't assert "all unique" — that is probabilistic and flaky for small
+// (We don't assert "all unique" - that is probabilistic and flaky for small
 // sizes. Non-zero density is a strong, deterministic sanity signal.)
 static bool HasEntropy(const std::vector<uint8_t> &buf) {
     return std::any_of(buf.begin(), buf.end(), [](uint8_t b) { return b != 0; });

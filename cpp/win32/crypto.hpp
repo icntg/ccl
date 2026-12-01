@@ -19,11 +19,11 @@
 namespace cpl {
 
     // ========================================================================
-    // cpl::sys::crypto — Win32 CSPRNG providers (new Result API)
+    // cpl::sys::crypto - Win32 CSPRNG providers (new Result API)
     //
     // Four IRandom implementations backed by the Windows native RNG, each
     // following the fallback chain decided at construction time by the caller
-    // (BCrypt → RtlGenRandom → CryptGenRandom). Every provider degrades
+    // (BCrypt -> RtlGenRandom -> CryptGenRandom). Every provider degrades
     // internally: if its primary API pointer is null or fails, it transparently
     // falls through to the next available mechanism so a single provider is
     // robust on its own. All four implement cpl::crypto::IRandom so they can be

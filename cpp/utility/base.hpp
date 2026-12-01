@@ -1,4 +1,4 @@
-// utility/base.hpp — thin re-export of the top-level base.hpp.
+// utility/base.hpp - thin re-export of the top-level base.hpp.
 //
 // Historically this header defined its own cpl::Error / IContext / ISerializeJson
 // with a Win32-native (INT32 / _Out_) flavour. That duplicate cpl::Error clashed
@@ -32,7 +32,7 @@
 // __kernel_entry calling-convention annotation into api.hpp typedefs. MinGW gcc
 // does not recognise it; no-op it on non-MSVC toolchains. (Note: __in/__out and
 // other double-underscore SAL tokens are reserved for the implementation and
-// MUST NOT be macro-defined — they are used internally by libstdc++. sys.hpp
+// MUST NOT be macro-defined - they are used internally by libstdc++. sys.hpp
 // uses the _In_/_Out_ flavour instead, which base.hpp already no-ops.)
 #ifndef _MSC_VER
 #ifndef __kernel_entry

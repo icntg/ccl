@@ -1,12 +1,12 @@
 #ifndef CPL_WIN32_UTILITY_HPP_SYS_RESULT_API
 #define CPL_WIN32_UTILITY_HPP_SYS_RESULT_API
 
-// Win32 utility layer — cpl::sys::utility, new Result<T>-based API.
+// Win32 utility layer - cpl::sys::utility, new Result<T>-based API.
 //
 // This header is Windows-only. It consumes the top-level platform-independent
 // headers (base.hpp / strings.hpp) and the cpl::sys::api dynamic-loader. For
 // Win32 entry points not yet present in the generated api table it falls back
-// to runtime GetProcAddress so the same binary runs on XP–Win11.
+// to runtime GetProcAddress so the same binary runs on XP-Win11.
 //
 // Namespace layout (matches test_win32_utility.cpp):
 //   cpl::sys::utility
@@ -133,7 +133,7 @@ namespace cpl {
 
                 // Enumerate running processes, invoking the callback for each.
                 // Returns ERROR_EMPTY when no callback accepted any process (empty
-                // callback list) — matches the test expectation.
+                // callback list) - matches the test expectation.
                 inline Int32Result EnumerateProcesses(
                     std::vector<base::callback::ICallback<ProcessIdentity &, Int32Result> *> &callbacks) {
                     // Empty callback list short-circuits before touching the API.
@@ -186,7 +186,7 @@ namespace cpl {
                 // applies a callable to its handle (NtTerminate/NtSuspend/NtResume).
                 // EnumerateProcesses feeds it ProcessIdentity instances whose .path
                 // has already been resolved, so no extra OpenProcess-for-path is
-                // needed — fixing a latent bug in the historical version which
+                // needed - fixing a latent bug in the historical version which
                 // passed a HANDLE to GetProcessPath (which expects a pid).
                 template <typename Fn>
                 class CallbackForBoolWIN32ProcessAPIByPathT final
@@ -222,7 +222,7 @@ namespace cpl {
 
                         HANDLE hProcess = OpenProcess(PROCESS_ALL_ACCESS, FALSE, id.pid);
                         if (hProcess == nullptr) {
-                            // Access denied (e.g. system process) — not fatal.
+                            // Access denied (e.g. system process) - not fatal.
                             return ERROR_SUCCESS;
                         }
                         const auto defer = cpl::base::MakeDefer([&]() {
@@ -341,7 +341,7 @@ namespace cpl {
 
                 // System directory paths used by trick (TaskManager locks
                 // Taskmgr.exe, CtrlAltDel suspends winlogon.exe, etc.). These
-                // return std::string by value — no static-buffer aliasing, so
+                // return std::string by value - no static-buffer aliasing, so
                 // they are thread-safe and don't share state across calls.
                 inline std::string GetSystemPath() {
                     char buffer[MAX_PATH] = {};
@@ -369,13 +369,13 @@ namespace cpl {
             } // namespace path
 
             // ----------------------------------------------------------------
-            // trick — violation-blocking safety primitives.
+            // trick - violation-blocking safety primitives.
             //
             // When ifw detects an unauthorized outbound connection it pops a
             // full-screen warning and must lock the console (disable keyboard,
             // block Task Manager, raise privileges to kill escaping processes).
             // These four functions are the building blocks; they are real,
-            // stateful, and potentially console-locking — callers must always
+            // stateful, and potentially console-locking - callers must always
             // restore state (Keyboard(TRUE)/TaskManager(TRUE)/CtrlAltDel(TRUE))
             // on the exit path. PrivilegeUp() is reversible implicitly (the
             // process keeps the debug privilege until it exits).
@@ -465,7 +465,7 @@ namespace cpl {
 
                 // enable=FALSE suspends winlogon.exe so Ctrl+Alt+Del appears
                 // unresponsive (the SAS sequence is handled by winlogon).
-                // enable=TRUE resumes it. Not a true SAS block — winlogon is
+                // enable=TRUE resumes it. Not a true SAS block - winlogon is
                 // merely stalled for the duration.
                 inline Int32Result CtrlAltDel(const BOOL enable) {
                     if (enable) {
@@ -708,7 +708,7 @@ namespace cpl {
                     if (it != cb.sessionIdToFirstPid.end()) {
                         return executeCommandInSessionFromProcessId(cmd, it->second);
                     }
-                    // No explorer in the console session — fall back to current.
+                    // No explorer in the console session - fall back to current.
                     return ExecuteCommandInCurrentSession(cmd);
                 }
             } // namespace session
@@ -898,7 +898,7 @@ namespace cpl {
                 return buffer;
             }
 
-            // Run-only-once via a named mutex. scope=0 → per-user, scope=1 → global.
+            // Run-only-once via a named mutex. scope=0 -> per-user, scope=1 -> global.
             inline Int32Result RunOnlyOnce(const int scope, const char *name) {
                 std::string mutexName = (scope == 1 ? "Global\\" : "Local\\");
                 mutexName += "cpl-";

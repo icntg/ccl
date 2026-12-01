@@ -24,7 +24,7 @@ static void TestUtilityCrypto(CuTest *tc) {
     }
 
     memcpy(nonce, "\xff\xff\xff\xff\xff\xff\xff\xff", 8);
-    char a[] = "Things base and vile, holding no quantity, love can transpose to from and dignity: love looks not with the eyes, but with mind. (A Midsummer Night’s Dream 1.1)\n\t卑贱和劣行在爱情看来都不算数，都可以被转化成美满和庄严：爱情不用眼睛辨别，而是用心灵来判断/爱用的不是眼睛，而是心。——《仲夏夜之梦》";
+    char a[] = "Things base and vile, holding no quantity, love can transpose to from and dignity: love looks not with the eyes, but with mind. (A Midsummer Night's Dream 1.1)\n\tBase and vile things, which hold no quantity, love can transpose into form and dignity: love does not look with the eyes, but with mind. (A Midsummer Night's Dream 1.1)";
     char key[] = "\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff";
 
     uint8_t enc_buf[4096], dec_buf[4096], buffer[8192];
@@ -37,7 +37,7 @@ static void TestUtilityCrypto(CuTest *tc) {
     // The length of the message needs two bytes: the encrypted part is that prefix and the message.
     CuAssertIntEquals(tc, (int) size + 2, (int) nbytes);
     memcpy(enc_buf + 16, nonce, 8);
-    Codec$$$Base16Encode(enc_buf, 16 + nbytes, buffer);
+    Codec$$$Base16Encode(buffer, enc_buf, 16 + nbytes);
     printf("%s\n", buffer);
 
     CuAssertIntEquals(tc, 0, Crypto$$$DecryptStream(key, 32, enc_buf, dec_buf, &nbytes));

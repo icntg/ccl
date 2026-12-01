@@ -1,6 +1,6 @@
 // Tests for cpl::win32::thread::Thread (Start / StartEx / handle accessors).
 //
-// Covers the win32 header previously not exercised by any test — this is the
+// Covers the win32 header previously not exercised by any test - this is the
 // file whose phantom ../../ccl-del include slipped through to ifw. Thread
 // creation is fully runtime-testable: we spin a worker, wait on its handle, and
 // assert the side-effect ran.

@@ -353,7 +353,7 @@ namespace cpl {
         };
 
         // CSM Server. Learns the client's Ed25519 public key from the first
-        // successfully decrypted client→server packet, then may encrypt back.
+        // successfully decrypted client->server packet, then may encrypt back.
         class Server final : public cpl::crypto::stl::ISync {
             ESD edSeedS{};
             ESK edSecKeyS{};

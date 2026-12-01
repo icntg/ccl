@@ -460,7 +460,7 @@ namespace cpl {
         }
 
         // ====================================================================
-        // cpl::net::url — minimal URL parser
+        // cpl::net::url - minimal URL parser
         // --------------------------------------------------------------------
         // Parses the receiver service addresses of the ifw configuration (internal_server / internal_http).
         // Supports the two forms udp://host:port and http://host:port/path.

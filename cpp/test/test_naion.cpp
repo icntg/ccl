@@ -246,7 +246,7 @@ TEST_SUITE("naion client_server") {
         const auto dec1 = Must(server->Decrypt(frame));
         CHECK(SameData(payload, dec1));
     // Replaying the exact same packet must still decrypt (CSM has no replay
-    // protection by design) — the encrypted payload is unchanged.
+    // protection by design) - the encrypted payload is unchanged.
     const auto dec2 = Must(server->Decrypt(frame));
     CHECK(SameData(payload, dec2));
     }

@@ -14,7 +14,7 @@
 #include "api.hpp"
 
 // CM_*/SetupDi* are loaded dynamically through cpl::sys::api (see the CfgMgr32/SetupAPI
-// namespaces in sys.hpp). setupapi.lib/cfgmgr32.lib are no longer linked statically — these two libs are
+// namespaces in sys.hpp). setupapi.lib/cfgmgr32.lib are no longer linked statically - these two libs are
 // missing from the x86 SDK directory of v141_xp; dynamic loading is more compatible.
 
 using namespace std;
@@ -23,7 +23,7 @@ namespace cpl {
     namespace win32 {
         namespace hardware {
 
-            // ── Device information structures ─────────────────────────
+            // -- Device information structures -------------------------
             // UsbDeviceInfo holds the properties of one present device that
             // can be used for keyword and VID/PID matching.
             struct UsbDeviceInfo {
@@ -34,7 +34,7 @@ namespace cpl {
                 DEVINST devInst;      // for CM_Disable_DevNode
             };
 
-            // ── Disable a device (fixed version) ──────────────────────
+            // -- Disable a device (fixed version) ----------------------
             // Disable a device by its DEVINST handle.  Uses
             // CM_Disable_DevNode with CM_DISABLE_PERSISTENT so the disable
             // survives reboot (safer for security scenarios than flag 0).
@@ -68,7 +68,7 @@ namespace cpl {
                 return DisableDeviceByDevInst(devInst);
             }
 
-            // ── Enumerate all present devices ────────────────────────
+            // -- Enumerate all present devices ------------------------
             // EnumeratePresentDevices iterates all present devices via
             // SetupDiGetClassDevsW(DIGCF_ALLCLASSES|DIGCF_PRESENT) and
             // invokes the callback with each device's UsbDeviceInfo.
@@ -95,7 +95,7 @@ namespace cpl {
                     UsbDeviceInfo info{};
                     info.devInst = devInfo.DevInst;
 
-                    // SPDRP_HARDWAREID (REG_MULTI_SZ — take first entry)
+                    // SPDRP_HARDWAREID (REG_MULTI_SZ - take first entry)
                     {
                         WCHAR buf[512]{};
                         DWORD needed = 0;
@@ -139,7 +139,7 @@ namespace cpl {
                 sa.SetupDiDestroyDeviceInfoList(hDevInfo);
             }
 
-            // ── Extract VID/PID from a HardwareID ───────────────────
+            // -- Extract VID/PID from a HardwareID -------------------
             // Extract VID and PID from a hardware ID string like
             // "USB\VID_0483&PID_572B&REV_0100".  Returns true on success.
             inline bool ExtractVidPid(const wstring &hwId,
@@ -166,7 +166,7 @@ namespace cpl {
                 return foundVid;  // VID is mandatory; PID is optional
             }
 
-            // ── Case-insensitive wstring containment lookup ──────────
+            // -- Case-insensitive wstring containment lookup ----------
             inline bool WStringContainsCI(const wstring &haystack,
                                           const wstring &needle) {
                 if (needle.empty()) return false;
@@ -176,7 +176,7 @@ namespace cpl {
                 return h.find(n) != wstring::npos;
             }
 
-            // ── Disable devices by keyword ───────────────────────────
+            // -- Disable devices by keyword ---------------------------
             // Scan all present devices; if the description, class name, or
             // friendly name contains any of the keywords (case-insensitive
             // substring match), disable the device.  Returns the number of
@@ -215,7 +215,7 @@ namespace cpl {
                 return disabled;
             }
 
-            // ── Disable devices by VID:PID ───────────────────────────
+            // -- Disable devices by VID:PID ---------------------------
             // Scan all present devices; if the hardware ID's VID and PID
             // match any entry in vidPidList (format "VID:PID", e.g.
             // "0483:572B"), disable the device.  If a PID is omitted

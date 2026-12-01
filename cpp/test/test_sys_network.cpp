@@ -1,7 +1,7 @@
 // Tests for cpl::sys::network::wrapper::UDPSend (provider-injectable, naion CSM).
 //
 // UDPSend encrypts via a cpl::crypto::stl::ISync * then sends a raw UDP
-// datagram through cpl::sys::api::Ws2_32 (dynamically loaded — no static
+// datagram through cpl::sys::api::Ws2_32 (dynamically loaded - no static
 // ws2_32 linkage). To avoid a hard dependency on naion key setup here, a
 // trivial XOR mock provider (satisfies stl::ISync) drives the encrypt->send
 // pipeline. Real naion CSM round-tripping is exercised in test_naion.cpp's
@@ -22,7 +22,7 @@ using namespace cpl::sys::network::wrapper;
 // UDPSend uses cpl::sys::api::Ws2_32 (socket/sendto/closesocket), which are
 // loaded dynamically by API::Instance().Load() (done by entry.cpp's
 // Win32APIInitializer before tests run). WSAStartup itself is one of those
-// dynamic pointers, so we call it through the api singleton — no static
+// dynamic pointers, so we call it through the api singleton - no static
 // ws2_32 linkage.
 //
 // Initialisation is done lazily on first use (not at static-init time, which
@@ -41,7 +41,7 @@ bool EnsureWsa() {
 }
 } // namespace
 
-// A minimal cpl::crypto::stl::ISync: XOR with a fixed key. Not real crypto —
+// A minimal cpl::crypto::stl::ISync: XOR with a fixed key. Not real crypto -
 // only meant to drive the UDPSend pipeline without naion key initialization.
 namespace {
 class XorSync final : public cpl::crypto::stl::ISync {
@@ -80,7 +80,7 @@ TEST_SUITE("sys::network::wrapper::UDPSend") {
 
     TEST_CASE_FIXTURE(WsaFixture, "encrypts and sends to localhost without crashing") {
         // UDP sendto to localhost:1 succeeds at the socket layer regardless of
-        // whether anything is listening — we only verify the pipeline runs.
+        // whether anything is listening - we only verify the pipeline runs.
         XorSync prov(0xAA);
         Stream data(64, 0x55);
         const auto rc = UDPSend("127.0.0.1", 1, data, &prov, "ut_xor");

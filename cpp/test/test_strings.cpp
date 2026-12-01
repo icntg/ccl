@@ -47,7 +47,7 @@ TEST_SUITE("codec::Hex") {
     }
 
     TEST_CASE("UnHexlify rejects invalid character") {
-        // 'g' is not a hex digit — must be an error, NOT a silent empty success.
+        // 'g' is not a hex digit - must be an error, NOT a silent empty success.
         CHECK_FALSE(Hex::UnHexlify(std::string("gg")).has_value());
         CHECK_FALSE(Hex::UnHexlify(std::string("00g0")).has_value());
     }
@@ -66,7 +66,7 @@ TEST_SUITE("codec::Base64") {
     }
 
     TEST_CASE("Known vector") {
-        // RFC 4648 §10 test vectors.
+        // RFC 4648 section 10 test vectors.
         const Stream f{'f'};
         const Stream fo{'f', 'o'};
         const Stream foo{'f', 'o', 'o'};
@@ -149,13 +149,13 @@ TEST_SUITE("codec::Leb128") {
     }
 
     TEST_CASE("Encode known byte patterns") {
-        // 0 → single byte 0x00
+        // 0 -> single byte 0x00
         CHECK_EQ(Must(Leb128::Encode(0)), Stream({0x00}));
-        // 127 → single byte 0x7F (largest single-byte value)
+        // 127 -> single byte 0x7F (largest single-byte value)
         CHECK_EQ(Must(Leb128::Encode(127)), Stream({0x7F}));
-        // 128 → two bytes [0x80, 0x01] (continuation + 1)
+        // 128 -> two bytes [0x80, 0x01] (continuation + 1)
         CHECK_EQ(Must(Leb128::Encode(128)), Stream({0x80, 0x01}));
-        // 300 = 0b100101100 → two bytes [0xAC, 0x02]
+        // 300 = 0b100101100 -> two bytes [0xAC, 0x02]
         CHECK_EQ(Must(Leb128::Encode(300)), Stream({0xAC, 0x02}));
     }
 

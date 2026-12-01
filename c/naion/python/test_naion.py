@@ -1,4 +1,4 @@
-"""test_naion.py — comprehensive tests for naion.py (unittest, no pytest dep).
+"""test_naion.py - comprehensive tests for naion.py (unittest, no pytest dep).
 
 Where possible the tests embed the same deterministic seeds as the Go suite so
 that the two implementations can be cross-checked byte-for-byte.

@@ -7,7 +7,7 @@
 // development machine can lock the console and require a hard reset.
 //
 // Therefore this file only verifies the symbols compile and their signatures
-// match what ifw expects — it takes the address of each function but never
+// match what ifw expects - it takes the address of each function but never
 // *calls* the dangerous ones. PrivilegeUp is safe to call (reversible, just
 // grants SE_DEBUG_NAME) so it gets a runtime smoke test.
 #include "../vendor/doctest/doctest.hpp"
@@ -36,7 +36,7 @@ TEST_SUITE("sys::utility::trick (compile-time signature coverage)") {
     }
 
     TEST_CASE("PrivilegeUp grants SE_DEBUG_NAME (reversible, safe)") {
-        // PrivilegeUp only adjusts the current token — fully reversible (the
+        // PrivilegeUp only adjusts the current token - fully reversible (the
         // privilege lasts until process exit) and does not lock anything.
         const auto r = PrivilegeUp();
         // May succeed or return an error if not elevated; both are acceptable

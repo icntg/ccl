@@ -54,7 +54,7 @@ namespace cpl {
 
     // gDebug: global debug flag. C++11 has no inline variables (C++17), so we
     // expose it via an inline accessor returning a function-local static ref
-    // (Meyers singleton) — ODR-safe across TUs. Usage changes: gDebug -> gDebug().
+    // (Meyers singleton) - ODR-safe across TUs. Usage changes: gDebug -> gDebug().
     inline std::unique_ptr<bool> &gDebug() {
         static std::unique_ptr<bool> v{};
         return v;
@@ -81,7 +81,7 @@ namespace cpl {
         // C++11 note: ODR-safe error code constants. We use a scoped enum
         // (enum : int64_t) rather than static constexpr data members. Enum
         // enumerators are pure compile-time constants with no address, so they
-        // never trigger ODR-use link errors — critical for a header-only lib
+        // never trigger ODR-use link errors - critical for a header-only lib
         // where static constexpr members would need out-of-class definitions
         // (impossible across multiple TUs). Call sites use them as plain
         // values, identical to the old static-member syntax:
