@@ -3,6 +3,7 @@
 
 #include <cinttypes>
 #include "base.hpp"
+#include "../../c/utility/crypto/crypto.h" // the length codec of the C layer
 #include <string>
 #include <vector>
 #include <cstdarg>
@@ -325,11 +326,9 @@ namespace cpl {
              * length codec as utf-8
              */
             static Result<Stream> Encode(_In_ const int64_t length) {
-                static int64_t _max_ = 1;
-                if (1 == _max_) {
-                    _max_ = _max_ << 42;
-                }
-                if (length < 0 || length >= _max_) {
+                uint8_t buffer[8] = {};
+                size_t nBytes = 0;
+                if (0 != Crypto$$$EncodeInteger(length, buffer, &nBytes)) {
                     auto es = cpl::strings::Format(
                         "[X] input length [%" PRId64 "] is out of range" CPL_FILE_AND_LINE, length
                     );
@@ -338,47 +337,7 @@ namespace cpl {
                     }
                     return MakeErr(Error::OutOfRange, es.value());
                 }
-                Stream out{};
-                out.clear();
-                if (length < 128) {
-                    out.push_back(static_cast<uint8_t>(length));
-                    return out;
-                }
-                uint8_t buffer[8] = {};
-                int idx = 0; {
-                    int64_t n = length;
-
-                    while (n > 0) {
-                        const int64_t fn = n & 0x3f;
-                        n = n >> 6;
-                        const auto v = static_cast<uint8_t>((0x80 | fn) & 0xbf);
-                        buffer[idx] = v;
-                        idx++;
-                        const int64_t hlc = 8 - idx - 2;
-                        if (n >= (static_cast<int64_t>(1) << hlc)) {
-                            continue;
-                        }
-                        const int64_t hh = ((1 << (idx + 1)) - 1) << (hlc + 1);
-                        const int64_t hb = hh | n;
-                        buffer[idx] = static_cast<uint8_t>(hb);
-                        idx++;
-                        break;
-                    }
-                }
-                if (idx > 6) {
-                    auto es = cpl::strings::Format(
-                        "[X] input length [%" PRId64 "] is out of range" CPL_FILE_AND_LINE, length);
-                    if (!es) {
-                        return Err(es.error().Append(CPL_FILE_AND_LINE));
-                    }
-                    return MakeErr(Error::OutOfRange, es.value());
-                }
-                out.resize(idx);
-                for (size_t i = 0; i < idx; i++) {
-                    const auto j = idx - i - 1;
-                    out[j] = buffer[i];
-                }
-                Ok(out)
+                Ok(Stream(buffer, buffer + nBytes))
             }
 
             /**
@@ -388,40 +347,36 @@ namespace cpl {
                 if (stream.empty()) {
                     return cpl::Err(cpl::Error(cpl::Error::NoData, CPL_FILE_AND_LINE));
                 }
-                int64_t decodedLength{};
-                uint8_t nBytes{};
+                // Size of the length field, from the leading bits of its first byte. The C decoder
+                // takes no size and reads the whole field, so the stream is checked against that
+                // size here first.
+                uint8_t nBytes = 0;
                 const uint8_t header = stream[0];
                 if (stream[0] >> 7 == 0) {
-                    decodedLength = header;
                     nBytes = 1;
-                    return std::tuple<int64_t, uint8_t>(decodedLength, nBytes);
-                }
-                for (size_t i = 0; i < 7; i++) {
-                    const size_t rn = 7 - i;
-                    if (((header >> rn) & 1u) == 0u) {
-                        nBytes = i;
-                        break;
+                } else {
+                    for (size_t i = 0; i < 7; i++) {
+                        const size_t rn = 7 - i;
+                        if (((header >> rn) & 1u) == 0u) {
+                            nBytes = i;
+                            break;
+                        }
                     }
-                }
-                if (nBytes == 0) {
-                    return cpl::Err(cpl::Error(strings::Errors::DecodeLengthAsUTF8,
-                                               "Invalid UTF-8 length prefix" CPL_FILE_AND_LINE));
+                    if (nBytes == 0) {
+                        return cpl::Err(cpl::Error(strings::Errors::DecodeLengthAsUTF8,
+                                                   "Invalid UTF-8 length prefix" CPL_FILE_AND_LINE));
+                    }
                 }
                 if (stream.size() < nBytes) {
                     return cpl::Err(cpl::Error(cpl::Error::OutOfRange,
                                                "Insufficient bytes for length field" CPL_FILE_AND_LINE));
                 }
-                int64_t tail = 0;
-                for (size_t i = 1; i < nBytes; i++) {
-                    if (stream[i] >> 6 != 2) {
-                        return cpl::Err(cpl::Error(cpl::Error::InvalidArgument, "Invalid continuation byte"));
-                    }
-                    tail = (tail << 6) | (stream[i] & 0x3f);
+                int64_t decodedLength = 0;
+                size_t used = 0;
+                if (0 != Crypto$$$DecodeInteger(stream.data(), &decodedLength, &used)) {
+                    return cpl::Err(cpl::Error(cpl::Error::InvalidArgument, "Invalid continuation byte"));
                 }
-                const uint8_t mask = (1 << (8 - nBytes)) - 1;
-                const int64_t offset = 6 * (nBytes - 1);
-                decodedLength = ((header & mask) << offset) | tail;
-                return std::tuple<int64_t, uint8_t>{decodedLength, nBytes};
+                return std::tuple<int64_t, uint8_t>{decodedLength, static_cast<uint8_t>(used)};
             }
         };
 

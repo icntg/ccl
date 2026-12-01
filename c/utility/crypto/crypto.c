@@ -284,12 +284,9 @@ int32_t Crypto$$$EncodeInteger(const int64_t inInteger, uint8_t outBuffer[8], si
         return EADDRNOTAVAIL;
     }
     int32_t retCode = 0;
-    // string s;
-    static int64_t _max_ = 1;
-    if (1 == _max_) {
-        _max_ = _max_ << 42;
-    }
-    if (inInteger < 0 || inInteger >= _max_) {
+    // 2^42: six bytes of payload hold no more.
+    const int64_t max = (int64_t) 1 << 42;
+    if (inInteger < 0 || inInteger >= max) {
         return EINVAL;
     }
     if (inInteger < 128) {
