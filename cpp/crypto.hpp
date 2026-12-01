@@ -92,138 +92,15 @@ namespace cpl {
         };
 
         namespace impl {
+            // Insecure generator: time, addresses and rand(), as implemented by the C layer.
             class UnsafeRandom final : public cpl::crypto::IRandom {
-                using B32 = union {
-                    uint8_t array[4];
-                    uint32_t value;
-                };
-
-                using B64 = union {
-                    uint8_t array[8];
-                    uint64_t value;
-                };
-
-                // Random derivation function: derive a uint32_t value from a uint64_t seed.
-                /**
-                 *
-                 * @param seed
-                 * @return
-                 */
-                static uint32_t randDerive(const uint64_t seed) {
-                    B32 b32{};
-                    B64 b64{};
-                    b64.value = seed;
-                    for (int i = 0; i < sizeof(uint32_t); i++) {
-                        const auto j = sizeof(uint64_t) - i - 1;
-                        b32.array[i] = b64.array[i] ^ b64.array[j];
-                    }
-                    srand(b32.value);
-                    uint32_t rn{};
-                    for (int i = 0; i < sizeof(uint32_t); i++) {
-                        // NOLINTNEXTLINE(cert-msc50-cpp, readability-identifier-naming)
-                        rn = (rn << 8) | static_cast<uint32_t>(rand() & 0xff);
-                    }
-                    return rn;
-                }
-
             public:
                 Int32Result Rand(_Inout_ void *buffer, _In_ const size_t size) override {
                     if (!buffer || size <= 0) {
                         return cpl::Err(cpl::Error(cpl::Error::NullPointer, CPL_FILE_AND_LINE));
                     }
-                    // unsafe random generator.
-                    // params from
-                    // 1. TIME
-                    // 2. counter
-                    // 3. Global Address
-                    // 4. Stack Address
-                    // 5. Heap Address ^ Heap Unknown Value (8bytes)
-                    // 6. ProcessID
-                    // 7. ThreadID
-                    // 8. Buffer Unknown Value (1bytes) ^ Size
-                    {
-                        uint32_t timeParam{};
-                        // time
-                        {
-                            const auto t = time(nullptr);
-                            timeParam = randDerive(t);
-                        }
-                        uint32_t counterParam{};
-                        // counter
-                        {
-                            static uint32_t counter{};
-                            counterParam = randDerive(counter);
-                            counter += 1;
-                        }
-                        uint32_t globalParam{};
-                        // global address
-                        {
-                            static uint32_t global{};
-                            const auto p = *reinterpret_cast<uint64_t *>(&global);
-                            globalParam = randDerive(p);
-                        }
-                        uint32_t stackParam{};
-                        // stack address
-                        {
-                            uint32_t stack{};
-                            const auto p = *reinterpret_cast<uint64_t *>(&stack);
-                            stackParam = randDerive(p);
-                        }
-                        uint32_t heapParam{};
-                        // heap
-                        {
-                            void *heapPointer{};
-                            const auto defer = cpl::base::MakeDefer([&]() {
-                                if (heapPointer) {
-                                    free(heapPointer);
-                                    heapPointer = nullptr;
-                                }
-                            });
-                            heapPointer = malloc(sizeof(uint64_t));
-                            if (nullptr == heapPointer) {
-                                return cpl::Err(cpl::Error(cpl::Error::OutOfMemory, CPL_FILE_AND_LINE));
-                            }
-                            uint64_t heapAddress{};
-                            uint64_t heapValue{};
-                            memcpy(&heapAddress, &heapPointer, sizeof(void *));
-                            memcpy(&heapValue, heapPointer, sizeof(uint64_t));
-                            heapParam = randDerive(heapAddress) ^ randDerive(heapValue);
-                        }
-                        uint32_t processIdParam{};
-                        // processId
-                        {
-#ifdef _WIN32
-                            const auto pid = static_cast<uint64_t>(_getpid());
-#else
-                            const auto pid = static_cast<uint64_t>(getpid());
-#endif
-                            processIdParam = randDerive(pid);
-                        }
-                        uint32_t threadIdParam{};
-                        // threadId
-                        {
-                            const auto id = std::this_thread::get_id();
-                            uint32_t tid{};
-                            memcpy(&tid, &id, sizeof(uint32_t));
-                            threadIdParam = randDerive(tid);
-                        }
-                        uint32_t bufferParam{};
-                        // buffer
-                        {
-                            const auto b0 = *reinterpret_cast<uint8_t *>(&bufferParam);
-                            bufferParam = randDerive(b0) ^ randDerive(size);
-                        }
-                        const auto seed = timeParam ^ counterParam
-                                          ^ globalParam ^ stackParam ^ heapParam
-                                          ^ processIdParam ^ threadIdParam
-                                          ^ bufferParam;
-                        srand(seed);
-                    }
-                    auto *p = static_cast<uint8_t *>(buffer);
-                    for (size_t i = 0; i < size; i++) {
-                        // NOLINTNEXTLINE(cert-msc50-cpp, readability-identifier-naming)
-                        const auto r = rand();
-                        *(p + i) = static_cast<uint8_t>(r & 0xff);
+                    if (0 != Crypto$$$RandomBufferInsecure(buffer, size)) {
+                        return cpl::Err(cpl::Error(cpl::Error::InvalidArgument, CPL_FILE_AND_LINE));
                     }
                     return {};
                 }
