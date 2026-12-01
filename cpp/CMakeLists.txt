@@ -44,18 +44,6 @@ if(NOT WIN32)
     )
 endif()
 
-# -- libsodium (off by default) --------------------------------------------
-# sodium.hpp and its tests depend on external libsodium. To enable them, turn it on with -DCPL_HAS_LIBSODIUM=ON
-# and make sure the libsodium headers/static libraries can be found yourself.
-option(CPL_HAS_LIBSODIUM "Enable libsodium-backed wrapper and tests" OFF)
-if(CPL_HAS_LIBSODIUM)
-    add_compile_definitions(CPL_HAS_LIBSODIUM=1)
-    list(APPEND CPL_TEST_SOURCES
-        test/test_libsodium.cpp
-        test/test_naion_libsodium_interop.cpp
-    )
-endif()
-
 # -- Windows-specific tests ------------------------------------------------
 # The Result-API migration of the legacy win32/utility layer is in progress (deep multi-file refactor of api.hpp/sys.hpp/utility/).
 # Include them with -DCPL_BUILD_WIN32_TESTS=ON; off by default until the migration is complete.

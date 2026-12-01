@@ -12,11 +12,6 @@ ccl 分两层。`c/` 是 C 层，编成静态库 `ccl_c`。C 层的库都是头�
 
 - 平台无关核心：无外部依赖（naion 自带系统 RNG：Windows CryptGenRandom / Linux
   getrandom / 其它 POSIX /dev/urandom）。
-- libsodium（`sodium.hpp` 与 3 个 libsodium 测试）默认**关闭**。需接入时：
-  ```bash
-  cmake ... -DCPL_HAS_LIBSODIUM=ON
-  ```
-  仓库不再附带 libsodium 的压缩包。你需要自行把它的头文件与静态库放到 `cpp/vendor/jedisct1/libsodium/`。
 - win32/utility 遗留层已迁移到 Result API（`cpl::sys::utility`）。架构：
   - 单一 `base.hpp`：`utility/base.hpp`、`utility/strings.hpp` 改为顶层 re-export，
     消除历史上两者 include guard 完全相同、`cpl::Error` 重复定义的冲突。

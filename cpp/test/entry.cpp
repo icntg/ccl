@@ -1,7 +1,6 @@
 // Unified test entry
 //
-// libsodium is not wired in by default (CPL_HAS_LIBSODIUM off); naion uses the built-in system RNG
-// (CryptGenRandom / getrandom / urandom).
+// naion uses the built-in system RNG (CryptGenRandom / getrandom / urandom).
 //
 // The Windows-specific tests (test_win32_utility) need the cpl::sys::api dynamic module table loaded
 // before the tests run; this initialization is switched on together with CPL_BUILD_WIN32_TESTS.
