@@ -2,6 +2,8 @@
 *.d
 
 # Object files
+*.slo
+*.lo
 *.o
 *.ko
 *.obj
@@ -20,7 +22,7 @@
 *.lib
 *.a
 *.la
-*.lo
+*.lai
 
 # Shared objects (inc. Windows DLLs)
 *.dll
@@ -41,6 +43,7 @@
 *.su
 *.idb
 *.pdb
+*.dwo
 
 # Kernel Module Compile Results
 *.mod*
@@ -51,5 +54,23 @@ Module.symvers
 Mkfile.old
 dkms.conf
 
-# debug information files
-*.dwo
+# Build directories
+cmake-build-debug/
+cmake-build-*/
+build/
+build_*/
+build-clangd/
+
+# clangd cache
+.cache/
+
+# Local settings
+.claude/
+.vscode/
+.idea/
+
+# Python
+venv/
+.venv/
+*.pyc
+__pycache__/
