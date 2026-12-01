@@ -39,7 +39,10 @@
 #define PASS do{}while(false)
 #endif
 
+// The C layer (c/utility/macro.h) defines the same macros behind the same guards, whichever header comes first.
+#ifndef bzero
 #define bzero(ptr, size) memset(ptr, 0, size)
+#endif
 
 // Helper: stringify __LINE__ (standard macro technique)
 #define CPL_STRINGIZE_IMPL_(x) #x
