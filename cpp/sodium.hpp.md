@@ -1,4 +1,4 @@
-# cpl/sodium.hpp - libsodium 加密库封装
+# cpp/sodium.hpp - libsodium 加密库封装
 
 ## 文件概述
 此文件封装了 libsodium 加密库，提供了基于 ED25519 签名和 X25519 加密的通信机制。

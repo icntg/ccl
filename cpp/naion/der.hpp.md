@@ -56,5 +56,5 @@ GeneralizedTime `YYYYMMDDHHMMSSZ`。无小数秒、无时区偏移、无闰秒�
 
 ## 依赖
 
-只依赖 `cpl/base.hpp`（`Stream`/`Result`）。不依赖 naion，将来可挪到通用目录。
+只依赖 `cpp/base.hpp`（`Stream`/`Result`）。不依赖 naion，将来可挪到通用目录。
 测试：`test/test_der.cpp`（含与逐日计数参考实现的互逆验证）。

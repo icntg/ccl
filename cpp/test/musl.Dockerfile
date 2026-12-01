@@ -5,14 +5,14 @@
 # cleanest way to build C++ statically against musl.
 #
 # Build the image (once; reuse afterwards):
-#   docker build -t cpl-musl -f test/musl.Dockerfile .
+#   docker build -t ccl-musl -f cpp/test/musl.Dockerfile .
 #
 # Usage (mount the sources, build and test incrementally):
-#   docker run --rm -v /mnt/c/home/src/icntg/cpl:/work -w /work cpl-musl \
+#   docker run --rm -v /mnt/c/home/src/icntg/ccl:/work -w /work ccl-musl \
 #       sh -c 'cmake -S . -B build_musl -G Ninja -DCMAKE_BUILD_TYPE=Release \
 #               -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ \
 #               -DCMAKE_EXE_LINKER_FLAGS=-static && \
-#               cmake --build build_musl && build_musl/cpl_test'
+#               cmake --build build_musl && build_musl/cpp/cpl_test'
 
 FROM alpine:latest
 

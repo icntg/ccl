@@ -1,4 +1,4 @@
-# cpl/posix/network.hpp - POSIX 平台的 HTTP 客户端与 UDP 发送
+# cpp/posix/network.hpp - POSIX 平台的 HTTP 客户端与 UDP 发送
 
 ## 文件概述
 此文件是 `win32/network.hpp` 在 POSIX 系统上的对应实现。它在普通套接字之上提供两个操作：一次 HTTP 请求和一个 UDP 数据报。整个文件在 Windows 上是空的。

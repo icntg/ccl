@@ -6,10 +6,10 @@
 
 ## 0. 结论
 
-现在的 `cpl/naion/cpp/cert.hpp` 把两件事混在一起：证书解析，和 ifw 配置令牌的校验（含 JSON）。本设计把它拆成两部分：
+现在的 `cpp/naion/cert.hpp` 把两件事混在一起：证书解析，和 ifw 配置令牌的校验（含 JSON）。本设计把它拆成两部分：
 
-- **证书库**（`cpl/naion/cpp/`）：`base64.hpp`、`der.hpp`、`pem.hpp`、`cert.hpp`。只认 DER，不含 JSON、JWT 和任何 ifw 概念。
-- **签名配置**（`cpl/utility/config.hpp`）：通用接口 `IConfig` 加 JWT 读写工具类 `Jwt`。cpl 负责令牌外壳、证书链、签名和时间；应用（如 ifw）只实现自己的 payload。
+- **证书库**（`cpp/naion/`）：`base64.hpp`、`der.hpp`、`pem.hpp`、`cert.hpp`。只认 DER，不含 JSON、JWT 和任何 ifw 概念。
+- **签名配置**（`cpp/utility/config.hpp`）：通用接口 `IConfig` 加 JWT 读写工具类 `Jwt`。cpl 负责令牌外壳、证书链、签名和时间；应用（如 ifw）只实现自己的 payload。
 
 提供的能力：
 
@@ -574,7 +574,7 @@ Linux（`client/ifw/client/linux/cpp/`）：
 - `_configstore.hpp` 的 `LoadJwtText`：`Jwt::Load` 加 `JsonConfig`，再照旧 `Config::FromJson`。
 - `_heartbeat.hpp` 两处：日志里用到 `serial` 和 `group`，而 Linux 的 `Config` 不保存这两个字段。需要一个实现 `IConfig` 的小适配类，在 `FromPayload` 里解析策略并留下这两个值。
 
-文档：`client/ifw/AGENTS.md` 与 `client/DESIGN_*.md` 里"配置用证书链校验，见 `cpl/naion/cpp/cert.hpp`"的表述，改为指向 `cpl/utility/config.hpp`。
+文档：`client/ifw/AGENTS.md` 与 `client/DESIGN_*.md` 里"配置用证书链校验，见 `cpp/naion/cert.hpp`"的表述，改为指向 `cpp/utility/config.hpp`。
 
 ## 13. 落地步骤
 
@@ -623,7 +623,7 @@ cpl 的改动流程不变：子模块内修改，跑两套 cpl 测试（musl、v
 1. 证书库拆成多个头文件。
 2. 第一版带 `NameFromCommonName` 和两个扩展构造器。
 3. 证书链用 TLV 数组表示。
-4. JWT 配置工具放 `cpl/utility/config.hpp`，配置定义成接口。
+4. JWT 配置工具放 `cpp/utility/config.hpp`，配置定义成接口。
 
 本稿新增，请过目：
 

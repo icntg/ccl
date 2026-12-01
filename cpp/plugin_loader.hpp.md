@@ -1,4 +1,4 @@
-# cpl/plugin_loader.hpp - 插件加载器
+# cpp/plugin_loader.hpp - 插件加载器
 
 ## 文件概述
 此文件定义了 ifw 插件的共享库加载器。一个插件就是一个共享库（Linux 上的 `.so`，Windows 上的 DLL），

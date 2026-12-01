@@ -1,4 +1,4 @@
-# cpl/crypto.hpp - 加密功能库
+# cpp/crypto.hpp - 加密功能库
 
 ## 文件概述
 此文件定义了 CPL（Common Programming Library）的加密功能，包括编解码、哈希、对称加密、非对称加密和随机数生成等。

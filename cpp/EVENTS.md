@@ -1,6 +1,6 @@
 # afw 插件事件契约（EVENTS.md）
 
-权威源：`cpl/plugins.hpp`（`IfwEventType` / `IfwPluginHostApi`）。本文档化事件类型、payload 约束与上报通道。
+权威源：`cpp/plugins.hpp`（`IfwEventType` / `IfwPluginHostApi`）。本文档化事件类型、payload 约束与上报通道。
 
 ## 事件类型（IfwEventType）
 

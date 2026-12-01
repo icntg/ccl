@@ -1,7 +1,11 @@
-# cpl 构建与测试
+# ccl 构建与测试
 
-cpl 是 header-only C++17 公共库 + 自研 naion 密码子库（STB 单头 C）。本仓库的
-`cpl_test` 可执行文件用 [doctest](https://github.com/doctest/doctest) 跑全部单元测试。
+ccl 分两层。`c/` 是 C 层，编成静态库 `ccl_c`：加解密数据块（`utility/crypto`）、编码、散列和 rc4
+（`vendor`）、naion（`naion/naion.h`，STB 单头 C）以及 cJSON、log.c。`cpp/` 是 C++ 层：header-only 的
+公共库（Result API）加上它的测试，头文件通过 `../../c/` 引用 C 头文件，目标链接 `ccl_c`。
+
+测试用 [doctest](https://github.com/doctest/doctest)（`cpl_test`）、cutest（`ccl_test`）和 naion 自带的
+测试程序（`naion_test`）。
 
 ## 依赖
 
@@ -11,7 +15,7 @@ cpl 是 header-only C++17 公共库 + 自研 naion 密码子库（STB 单头 C�
   ```bash
   cmake ... -DCPL_HAS_LIBSODIUM=ON
   ```
-  并自行保证 `vendor/jedisct1/libsodium/` 头文件与静态库可被找到。
+  并自行保证 `cpp/vendor/jedisct1/libsodium/` 头文件与静态库可被找到。
 - win32/utility 遗留层已迁移到 Result API（`cpl::sys::utility`）。架构：
   - 单一 `base.hpp`：`utility/base.hpp`、`utility/strings.hpp` 改为顶层 re-export，
     消除历史上两者 include guard 完全相同、`cpl::Error` 重复定义的冲突。
@@ -27,6 +31,32 @@ cpl 是 header-only C++17 公共库 + 自研 naion 密码子库（STB 单头 C�
     按工具集择一；函数指针存 `void*` 用 `reinterpret_cast`。
   通过 `-DCPL_BUILD_WIN32_TESTS=ON`（仅 Windows）纳入 `test_win32_utility.cpp`，
   默认关闭（Linux/musl 无 win32 代码）。
+
+## 构建
+
+在仓库根目录配置，`c/` 和 `cpp/` 一起构建：
+
+```bash
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+ctest --test-dir build --output-on-failure
+```
+
+`-DCCL_BUILD_CPP=OFF` 只构建 C 层。只需要 C 层时也可以单独配置它：`cmake -S c -B build_c`。
+可执行文件在构建目录的 `c/`（`ccl_test`、`naion_test`）和 `cpp/`（`cpl_test`、`cert_demo`）下。
+
+| 路径 | 内容 |
+|---|---|
+| `c/` | C 层，可单独构建 |
+| `c/naion/` | `naion.h`、`naion.c`（唯一的实现单元）、`PROTOCOL.md`、Python 实现和 C 测试 |
+| `cpp/` | C++ 层：`base.hpp`、`strings.hpp`、`crypto.hpp`、`net.hpp`、`plugins.hpp` 等，`win32/`、`posix/`、`utility/` |
+| `cpp/naion/` | naion、base64、cert、der、pem 的 C++ 头文件 |
+
+使用 C++ 层的工程要带上 C 层：C++ 层没有需要编译的 `.cpp`，把 `c/CMakeLists.txt` 里 `ccl_c` 的源文件
+编进目标，或 `add_subdirectory` 之后链接 `ccl_c`。
+
+naion 的 Go 实现在 `cgl` 仓库的 `naion/` 目录。`c/naion/python/test/csm_test.py` 的跨语言测试用
+`--go-dir`（或环境变量 `NAION_GO_DIR`）指定它，默认取同级的 `cgl/naion`。
 
 ## 三平台构建
 
@@ -53,7 +83,7 @@ cmake -S . -B build_cl -G Ninja ^
       -DCMAKE_BUILD_TYPE=Release ^
       -DCMAKE_C_COMPILER="%CL%" -DCMAKE_CXX_COMPILER="%CL%"
 cmake --build build_cl
-build_cl\cpl_test.exe
+build_cl\cpp\cpl_test.exe
 ```
 
 ### 2. MinGW-w64 `gcc` (Windows)
@@ -65,27 +95,27 @@ CMAKE=/c/home/dev/mingw64/bin/cmake.exe
     -DCMAKE_CXX_COMPILER=C:/home/dev/mingw64/bin/g++.exe \
     -DCMAKE_MAKE_PROGRAM=C:/home/dev/mingw64/bin/ninja.exe
 "$CMAKE" --build build_gcc
-PATH="/c/home/dev/mingw64/bin:$PATH" ./build_gcc/cpl_test.exe
+PATH="/c/home/dev/mingw64/bin:$PATH" ./build_gcc/cpp/cpl_test.exe
 ```
 
 ### 3. musl-gcc (WSL2, 静态链接)
 
 WSL2 的 Debian `musl-tools` 只提供 C 工具链，不含 C++ stdlib。用 Alpine 容器
-（自带 musl + libstdc++）做静态构建最干净。镜像 `test/musl.Dockerfile` 已预装
+（自带 musl + libstdc++）做静态构建最干净。镜像 `cpp/test/musl.Dockerfile` 已预装
 g++/cmake/ninja 并配置国内源，避免每次构建都跑 apk：
 
 ```bash
 # 1. 构建镜像 (一次即可)
-docker build -t cpl-musl -f test/musl.Dockerfile .
+docker build -t ccl-musl -f cpp/test/musl.Dockerfile .
 
 # 2. 挂载源码，增量构建+测试
-docker run --rm -v /mnt/c/home/src/icntg/cpl:/work -w /work cpl-musl sh -c '
+docker run --rm -v /mnt/c/home/src/icntg/ccl:/work -w /work ccl-musl sh -c '
   cmake -S . -B build_musl -G Ninja \
       -DCMAKE_BUILD_TYPE=Release \
       -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ \
       -DCMAKE_EXE_LINKER_FLAGS=-static
   cmake --build build_musl
-  build_musl/cpl_test
+  build_musl/cpp/cpl_test
 '
 ```
 
@@ -111,7 +141,7 @@ cmake -S . -B build_cl -G Ninja ^
     -DCMAKE_MAKE_PROGRAM="...\ninja.exe" ^
     -DCMAKE_CXX_COMPILER="...\14.51.36231\bin\Hostx86\x86\cl.exe" ^
     -DCMAKE_BUILD_TYPE=Release -DCPL_BUILD_WIN32_TESTS=ON
-cmake --build build_cl && build_cl\cpl_test.exe
+cmake --build build_cl && build_cl\cpp\cpl_test.exe
 ```
 
 ```bash
@@ -122,7 +152,7 @@ cmake -S . -B build_gcc_w32 -G Ninja \
     -DCMAKE_MAKE_PROGRAM=C:/home/dev/mingw64/bin/ninja.exe \
     -DCPL_BUILD_WIN32_TESTS=ON
 cmake --build build_gcc_w32
-PATH="/c/home/dev/mingw64/bin:$PATH" ./build_gcc_w32/cpl_test.exe
+PATH="/c/home/dev/mingw64/bin:$PATH" ./build_gcc_w32/cpp/cpl_test.exe
 ```
 
 ## 测试清单
@@ -134,3 +164,6 @@ PATH="/c/home/dev/mingw64/bin:$PATH" ./build_gcc_w32/cpl_test.exe
 | `test/test_net.cpp` | IPv4 解析、掩码、网关、AddressRange | 全平台 |
 | `test/test_naion.cpp` | Seal/Open、Sign/Verify、CSM Client/Server 双向往返、UDP 预算、篡改检测 | 全平台 |
 | `test/test_win32_utility.cpp` | 进程/路径/会话、管理员/服务探测、机器标识、SID、RunOnlyOnce、递归建目录 | 仅 Windows |
+
+| `c/test/test_crypto.c`, `c/test/test_codec.c` | 数据块加解密的往返与篡改、base64 的三种形式、hex、长度编码的已知向量 | 全平台 |
+| `c/naion/test/test.c` | naion 自带的测试程序 | 全平台 |

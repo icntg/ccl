@@ -1,4 +1,4 @@
-# cpl/warnwire.hpp - warnwire v3 告警报文构造器
+# cpp/warnwire.hpp - warnwire v3 告警报文构造器
 
 ## 文件概述
 此文件实现 "warnwire version 3" 告警协议的报文构造器。终端上的安全代理检测到违规事件（网卡名违规、违规的 IPv4 默认路由、IPv6 默认路由、违规 USB 设备）后，用本文件构造明文报文，再交给调用方用 naion CSM 加密，经 UDP 发往服务端。

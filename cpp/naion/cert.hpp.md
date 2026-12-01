@@ -1,10 +1,10 @@
-# cpl/naion/cpp/cert.hpp - Ed25519 证书与 PKCS#8 私钥（DER）
+# cpp/naion/cert.hpp - Ed25519 证书与 PKCS#8 私钥（DER）
 
 ## 文件概述
 
 Ed25519 的 X.509 证书与 PKCS#8 私钥：内存里保存 DER，边界上进出 PEM。能解析、能校验、
 能按模板签发。**不认识 JSON、JWT 和任何应用配置**——令牌外壳在
-`cpl/utility/config.hpp`。
+`cpp/utility/config.hpp`。
 
 DER 字节是唯一事实来源：对象的每个字段都是加载时从字节里切出的视图；`Der()` 返回
 存储的原始字节（从不重新序列化），读取器又拒绝一切非最短形式，所以解析不会让字节
@@ -12,7 +12,7 @@ DER 字节是唯一事实来源：对象的每个字段都是加载时从字节�
 平台接口；全部函数是纯函数，可多线程同时调用。
 
 规则依据 `client/DESIGN_terminal_groups.md` 第 4.3.1 节（令牌规则现在由
-`cpl/utility/config.hpp` 实现，编号不变）。
+`cpp/utility/config.hpp` 实现，编号不变）。
 
 ## 命名空间结构
 
@@ -115,5 +115,5 @@ CertificationRequest ::= SEQUENCE {
 
 ## 依赖
 
-`cpl/base.hpp`、`cpl/naion/cpp/der.hpp`、`pem.hpp`、`naion.hpp`（签名/验签/密钥派生/
+`cpp/base.hpp`、`cpp/naion/der.hpp`、`pem.hpp`、`naion.hpp`（签名/验签/密钥派生/
 `naion_memzero`/系统随机）。测试：`test/test_cert.cpp`。
