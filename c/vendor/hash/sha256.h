@@ -10,7 +10,7 @@ extern "C" {
 
 #include <stdio.h>
 #include <stdint.h>
-#include <sys/types.h>
+#include <stddef.h>
 
 #define SHA256_DIGEST_SIZE 32u
     //typedef unsigned int uint32;

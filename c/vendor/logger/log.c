@@ -22,11 +22,14 @@
 
 /* https://github.com/rxi/log.c */
 
+#if defined(_MSC_VER)
 #pragma warning(once:4996)
+#endif
+#ifndef _CRT_SECURE_NO_WARNINGS
 #define _CRT_SECURE_NO_WARNINGS
+#endif
 
 #include <string.h>
-#include <tchar.h>
 #include "log.h"
 
 #define MAX_CALLBACKS 32
@@ -45,8 +48,8 @@ static struct {
     Callback callbacks[MAX_CALLBACKS];
 } L;
 
-static const TCHAR *level_strings[] = {
-        _T("TRACE"), _T("DEBUG"), _T("INFO"), _T("WARN"), _T("ERROR"), _T("FATAL")
+static const char *level_strings[] = {
+        ("TRACE"), ("DEBUG"), ("INFO"), ("WARN"), ("ERROR"), ("FATAL")
 };
 
 #ifdef LOG_USE_COLOR
@@ -57,8 +60,8 @@ static const char* level_colors[] = {
 
 
 static void stdout_callback(LogEvent *ev) {
-    TCHAR buf[16];
-    buf[strftime(buf, sizeof(buf), _T("%H:%M:%S"), ev->time)] = _T('\0');
+    char buf[16];
+    buf[strftime(buf, sizeof(buf), ("%H:%M:%S"), ev->time)] = ('\0');
 #ifdef LOG_USE_COLOR
     fprintf(
         (FILE *)ev->udata, "%s %s%-5s\x1b[0m \x1b[90m%s:%d:\x1b[0m ",

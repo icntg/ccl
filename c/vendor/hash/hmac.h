@@ -1,6 +1,6 @@
 #include <stdio.h>
 #include <stdint.h>
-#include <sys/types.h>
+#include <stddef.h>
 
 #ifndef _CIPHER_HMAC_ALL_NADEP5YSUHVMJ2Z7TUM57YN4_H
 #define _CIPHER_HMAC_ALL_NADEP5YSUHVMJ2Z7TUM57YN4_H
