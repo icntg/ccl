@@ -20,8 +20,13 @@
 //   - MACHINE  : first 3 bytes of the SHA256 of the host name (gethostname; the DNS host name on
 //                Windows). Reading the MAC addresses of the adapters is not tried: it is not
 //                available on every system. When there is no host name, the bytes are random;
-//   - PID      : big endian; when the PID is 1 (the init process of a container) a random value
-//                is used instead, as in the reference implementations;
+//   - PID      : big endian. In docker these are the first 2 bytes of the id of the container
+//                (64 hex digits). The process is pid 1 in many containers, so the pid does not
+//                tell the containers of one host apart. The id is in one of three places:
+//                /proc/self/mountinfo (the bind mounts of docker end with "<id>/hostname"),
+//                /proc/self/cgroup ("/docker/<id>", or "docker-<id>.scope"), and the host name
+//                (the first 12 digits of the id, when the container has no host name of its
+//                own). Outside docker the field is the process id, also when it is 1;
 //   - COUNTER  : process-wide monotonically increasing counter seeded from system randomness,
 //                big endian 3 bytes (& 0xffffff).
 //
@@ -419,13 +424,13 @@ namespace cpl {
             // table (readable by root only).
             const char *const kProductUuidSource = "/sys/class/dmi/id/product_uuid";
 
-            // Upper bound of what is read from one source; the largest of them holds 36 characters.
+            // Upper bound of what is read from one source of the machine id; the largest of them
+            // holds 36 characters.
             const size_t kMaxMachineIdBytes = 4096;
 
-            // Reads a text file into `out`. Returns false when the file cannot be opened or holds
-            // nothing but whitespace: an empty machine id would make half of the seed all zero,
-            // so it counts as missing and the next source is tried.
-            inline bool ReadMachineIdSource(_In_ const char *path, _Out_ string &out) {
+            // Reads up to maxBytes of a text file into `out`. Returns false when the file cannot
+            // be opened.
+            inline bool ReadTextFile(_In_ const char *path, _Out_ string &out, _In_ const size_t maxBytes) {
                 FILE *fp = std::fopen(path, "rb");
                 if (fp == nullptr) {
                     return false;
@@ -445,11 +450,125 @@ namespace cpl {
                     }
                     // A short read means that nothing more is coming (end of file or an error).
                     // Reading until EOF also works for sysfs, whose files report a size of 0.
-                    if (n < sizeof(buffer) || out.size() >= kMaxMachineIdBytes) {
+                    if (n < sizeof(buffer) || out.size() >= maxBytes) {
                         break;
                     }
                 }
-                return !StripWhitespace(out).empty();
+                return true;
+            }
+
+            // Reads a machine id source. Returns false when the file cannot be opened or holds
+            // nothing but whitespace: an empty machine id would make half of the seed all zero,
+            // so it counts as missing and the next source is tried.
+            inline bool ReadMachineIdSource(_In_ const char *path, _Out_ string &out) {
+                return ReadTextFile(path, out, kMaxMachineIdBytes) && !StripWhitespace(out).empty();
+            }
+
+            // ---- docker ----
+            // docker creates this file in every container that it starts.
+            const char *const kDockerEnvFile = "/.dockerenv";
+
+            // Upper bound of what is read from the mount table: the mount of the root lists every
+            // directory of the layers of the container.
+            const size_t kMaxMountInfoBytes = 256 * 1024;
+#endif
+
+            // The functions below work on text only, so they are the same on every system.
+
+            inline bool IsHexDigit(const char c) {
+                return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+            }
+
+            // A string of hex digits only; false for an empty string.
+            inline bool IsHexString(_In_ const string &text) {
+                if (text.empty()) {
+                    return false;
+                }
+                for (const char c : text) {
+                    if (!IsHexDigit(c)) {
+                        return false;
+                    }
+                }
+                return true;
+            }
+
+            // The 64 hex digits of an id that stand before one of the files of docker in the mount
+            // table: the bind mounts of docker end with "<id>/hostname", "<id>/hosts" or
+            // "<id>/resolv.conf".
+            inline string DockerIdInMounts(_In_ const string &mounts) {
+                for (size_t pos = mounts.find('/'); string::npos != pos; pos = mounts.find('/', pos + 1)) {
+                    const char *rest = mounts.c_str() + pos + 1;
+                    if (0 != std::strncmp(rest, "hostname", 8) && 0 != std::strncmp(rest, "hosts", 5)
+                        && 0 != std::strncmp(rest, "resolv.conf", 11)) {
+                        continue;
+                    }
+                    // The digits before the slash, 64 at most: a longer run gives its last 64.
+                    size_t begin = pos;
+                    while (begin > 0 && pos - begin < 64 && IsHexDigit(mounts[begin - 1])) {
+                        --begin;
+                    }
+                    if (pos - begin == 64) {
+                        return mounts.substr(begin, 64);
+                    }
+                }
+                return string{};
+            }
+
+            // The 64 hex digits after "docker/" or "docker-": the cgroup of the container is
+            // "/docker/<id>" (cgroup v1), or "docker-<id>.scope" (cgroup v2 with the driver of
+            // systemd).
+            inline string DockerIdInCgroup(_In_ const string &cgroup) {
+                for (size_t pos = cgroup.find("docker"); string::npos != pos; pos = cgroup.find("docker", pos + 6)) {
+                    const size_t begin = pos + 7; // after "docker" and its separator
+                    if (pos + 6 >= cgroup.size() || ('/' != cgroup[pos + 6] && '-' != cgroup[pos + 6])
+                        || begin + 64 > cgroup.size()) {
+                        continue;
+                    }
+                    if (IsHexString(cgroup.substr(begin, 64))) {
+                        return cgroup.substr(begin, 64);
+                    }
+                }
+                return string{};
+            }
+
+            // Returns the id of the docker container (64 hex digits) from what the system says,
+            // or "" when there is none. The id is in one of three places, in this order:
+            //   1. mounts (/proc/self/mountinfo), which works in every docker container;
+            //   2. cgroup (/proc/self/cgroup), which a container on cgroup v2 reads as "0::/";
+            //   3. host, when dockerEnv says that /.dockerenv exists and the host name is 12 hex
+            //      digits: docker names a container after the first 12 digits of its id, when the
+            //      container gets no host name of its own.
+            inline string DockerIdFrom(_In_ const string &mounts, _In_ const string &cgroup,
+                                        _In_ const string &host, _In_ const bool dockerEnv) {
+                const string inMounts = DockerIdInMounts(mounts);
+                if (!inMounts.empty()) {
+                    return inMounts;
+                }
+                const string inCgroup = DockerIdInCgroup(cgroup);
+                if (!inCgroup.empty()) {
+                    return inCgroup;
+                }
+                if (dockerEnv && 12 == host.size() && IsHexString(host)) {
+                    return host;
+                }
+                return string{};
+            }
+
+#if defined(_WIN32)
+            // Docker is not detected on Windows.
+            inline string DockerId() {
+                return string{};
+            }
+#else
+            // Returns the id of the docker container that this process runs in, or "".
+            inline string DockerId() {
+                string mounts{};
+                string cgroup{};
+                string host{};
+                ReadTextFile("/proc/self/mountinfo", mounts, kMaxMountInfoBytes);
+                ReadTextFile("/proc/self/cgroup", cgroup, kMaxMachineIdBytes);
+                GetHostname(host);
+                return DockerIdFrom(mounts, cgroup, host, 0 == access(kDockerEnvFile, F_OK));
             }
 #endif
 
@@ -459,6 +578,25 @@ namespace cpl {
 #else
                 return static_cast<uint32_t>(getpid());
 #endif
+            }
+
+            inline uint32_t HexDigitValue(const char c) {
+                return static_cast<uint32_t>(c <= '9' ? c - '0' : c - 'a' + 10);
+            }
+
+            // Returns the 2 bytes of the ObjectId that tell processes and containers apart.
+            // In docker they are the first 2 bytes of the id of the container: the process is pid 1
+            // in many containers, so the pid does not tell the containers of one host apart.
+            // Outside docker they are the process id, also when it is 1.
+            inline uint16_t ObjectIdPidValue() {
+                const string dockerId = DockerId();
+                if (12 <= dockerId.size()) {
+                    return static_cast<uint16_t>((HexDigitValue(dockerId[0]) << 12)
+                                                 | (HexDigitValue(dockerId[1]) << 8)
+                                                 | (HexDigitValue(dockerId[2]) << 4)
+                                                 | HexDigitValue(dockerId[3]));
+                }
+                return static_cast<uint16_t>(CurrentPid() & 0xffffu);
             }
 
             inline bool RandomBytes(_Out_ void *buffer, _In_ const size_t size) {
@@ -516,20 +654,9 @@ namespace cpl {
                             RandomBytes(machine, sizeof(machine));
                         }
                     }
-                    // PID: when it is 1 (the init process of a container) a random value is used instead, as in the reference implementations, to avoid collisions between containers on the same host
-                    {
-                        const uint32_t current = CurrentPid();
-                        if (current > 1) {
-                            pid = static_cast<uint16_t>(current & 0xffff);
-                        } else {
-                            uint8_t seed[2]{};
-                            if (RandomBytes(seed, sizeof(seed))) {
-                                pid = static_cast<uint16_t>((seed[0] << 8) | seed[1]);
-                            } else {
-                                pid = static_cast<uint16_t>(time(nullptr) & 0xffff);
-                            }
-                        }
-                    }
+                    // PID: the first 2 bytes of the id of the docker container when the process
+                    // runs in docker. Else the process id, also when it is 1.
+                    pid = ObjectIdPidValue();
                 }
             };
 

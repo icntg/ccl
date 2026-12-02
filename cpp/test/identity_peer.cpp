@@ -105,6 +105,11 @@ int main() {
     using namespace cpl;
     (void)cpl::naion::Init();
 
+    std::string docker = cpl::identity::impl::DockerId();
+    if (docker.empty()) {
+        docker = "-";
+    }
+    std::cout << "docker " << docker << "\n";
     const Result<Stream> id = cpl::identity::ObjectId::Generate();
     if (!id) {
         std::cerr << "[X] ObjectId::Generate failed" << std::endl;

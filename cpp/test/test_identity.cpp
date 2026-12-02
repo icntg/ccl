@@ -192,10 +192,16 @@ TEST_SUITE("identity::ObjectId") {
         for (size_t i = 4; i < 9; i++) {
             CHECK_EQ(id0[i], id1[i]);
         }
-        // The pid field equals the real PID (when PID>1 the random branch is not taken)
-        if (impl::CurrentPid() > 1) {
-            const auto pid = static_cast<uint32_t>((id0[7] << 8) | id0[8]);
-            CHECK_EQ(pid, impl::CurrentPid() & 0xffff);
+        // In docker the pid field holds the first 2 bytes of the id of the container. Else it is
+        // the process id, also when it is 1.
+        {
+            uint32_t expect = impl::CurrentPid() & 0xffffu;
+            const auto dockerId = impl::DockerId();
+            if (12 <= dockerId.size()) {
+                expect = (impl::HexDigitValue(dockerId[0]) << 12) | (impl::HexDigitValue(dockerId[1]) << 8)
+                         | (impl::HexDigitValue(dockerId[2]) << 4) | impl::HexDigitValue(dockerId[3]);
+            }
+            CHECK_EQ(static_cast<uint32_t>((id0[7] << 8) | id0[8]), expect);
         }
         // The counter increases monotonically by 1
         CHECK_EQ(BigEndian24(id1, 9), (BigEndian24(id0, 9) + 1) & 0xffffff);
@@ -243,6 +249,81 @@ TEST_SUITE("identity::ObjectId") {
         }
         // The right-aligned encoding has no padding and cannot be decoded (consistent with the reference implementations)
         CHECK_FALSE(Base32x::Decode(s0).has_value());
+    }
+}
+
+TEST_SUITE("identity::docker") {
+    static const std::string kContainerId = "dffef50fb02c9a55e8d5fcc1294ab230fc8f22c7ea56d7dc8e333307049b03b5";
+    static const std::string kOtherId = "769089573cc9193d8a5865a184908129a72652b630441ad0f774f56540ad8960";
+
+    // The mount table of a container. docker keeps its data in /var/lib/docker here; the line of
+    // resolv.conf is the same on a host that keeps them on a disk of their own.
+    static std::string MountInfo() {
+        std::string text = "32 30 0:28 / / rw,relatime shared:1 - overlay overlay rw,relatime,";
+        text += "lowerdir=/var/lib/docker/overlay2/l/merged,upperdir=/var/lib/docker/overlay2/4c1d0f/diff\n";
+        text += "213 32 8:1 /var/lib/docker/containers/" + kContainerId + "/hostname /etc/hostname rw,relatime - ext4 /dev/sda1 rw\n";
+        text += "214 32 8:1 /var/lib/docker/containers/" + kContainerId + "/hosts /etc/hosts rw,relatime - ext4 /dev/sda1 rw\n";
+        text += "215 32 8:1 /docker/containers/" + kContainerId + "/resolv.conf /etc/resolv.conf rw,relatime - ext4 /dev/sdb1 rw\n";
+        text += "216 32 0:29 / /sys/fs/cgroup ro,nosuid,nodev,noexec,relatime - cgroup2 cgroup rw\n";
+        return text;
+    }
+
+    TEST_CASE("the id is in the mount table") {
+        CHECK_EQ(impl::DockerIdInMounts(MountInfo()), kContainerId);
+        // Only "/hosts" is there: the other files are not mounted
+        const std::string hostsOnly = "1 0 8:1 /var/lib/docker/containers/" + kOtherId + "/hosts /etc/hosts rw - ext4 /dev/sda1 rw\n";
+        CHECK_EQ(impl::DockerIdInMounts(hostsOnly), kOtherId);
+        // A short id does not count, and a run of more than 64 digits gives its last 64
+        const std::string shortId = impl::DockerIdInMounts("aa/hosts");
+        CHECK(shortId.empty());
+        // 80 digits: the last 64 are the id
+        const std::string longRun = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" "0123456789abcdef";
+        CHECK_EQ(impl::DockerIdInMounts(longRun + "/hostname"), longRun.substr(16));
+        const std::string none = impl::DockerIdInMounts("");
+        CHECK(none.empty());
+    }
+
+    TEST_CASE("the id is in the cgroup") {
+        // cgroup v1: every controller has a line
+        const std::string v1 = "12:pids:/docker/" + kContainerId + "\n11:memory:/docker/" + kContainerId + "\n10:cpu,cpuacct:/cpu,cpuacct/\n";
+        CHECK_EQ(impl::DockerIdInCgroup(v1), kContainerId);
+        // cgroup v2 with the driver of systemd
+        const std::string v2 = "0::/system.slice/docker-" + kOtherId + ".scope\n";
+        CHECK_EQ(impl::DockerIdInCgroup(v2), kOtherId);
+        // cgroup v2 in a container with its own cgroup namespace, which is the default: no id
+        const std::string privateNamespace = impl::DockerIdInCgroup("0::/\n");
+        CHECK(privateNamespace.empty());
+        // Another runtime is not docker
+        const std::string containerd = "0::/system.slice/cri-containerd-" + kOtherId + ".scope\n";
+        const std::string otherRuntime = impl::DockerIdInCgroup(containerd);
+        CHECK(otherRuntime.empty());
+    }
+
+    TEST_CASE("the sources are tried in their order") {
+        // 1. The mount table, 2. the cgroup, 3. the host name
+        CHECK_EQ(impl::DockerIdFrom(MountInfo(), "0::/\n", "my-container", true), kContainerId);
+        const std::string cgroupV2 = "0::/system.slice/docker-" + kOtherId + ".scope\n";
+        CHECK_EQ(impl::DockerIdFrom("", cgroupV2, "my-container", true), kOtherId);
+        // The mount table comes first
+        CHECK_EQ(impl::DockerIdFrom(MountInfo(), cgroupV2, kContainerId.substr(0, 12), true), kContainerId);
+        // The host name: only in docker, and only when it is the short id
+        CHECK_EQ(impl::DockerIdFrom("", "0::/\n", kContainerId.substr(0, 12), true), kContainerId.substr(0, 12));
+        const std::string noDockerEnv = impl::DockerIdFrom("", "0::/\n", kContainerId.substr(0, 12), false);
+        CHECK(noDockerEnv.empty());
+        const std::string ownHostName = impl::DockerIdFrom("", "0::/\n", "my-container", true);
+        CHECK(ownHostName.empty());
+        const std::string nothing = impl::DockerIdFrom("", "", "", false);
+        CHECK(nothing.empty());
+    }
+
+    TEST_CASE("on this machine the id is empty, 64 digits, or the short form") {
+        // The test can run on a host or in a docker container
+        const auto dockerId = impl::DockerId();
+        const bool sizeOk = dockerId.empty() || 64 == dockerId.size() || 12 == dockerId.size();
+        CHECK(sizeOk);
+        const bool digitsOk = dockerId.empty() || impl::IsHexString(dockerId);
+        CHECK(digitsOk);
+        CHECK_EQ(impl::ObjectIdPidValue(), impl::ObjectIdPidValue());
     }
 }
 
