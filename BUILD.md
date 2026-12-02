@@ -3,7 +3,7 @@
 ccl 分两层。`c/` 是 C 层，编成静态库 `ccl_c`。C 层的库都是头文件（`crypto.h`、`codec.h`、`sha256.h`、
 `hmac.h`、`rc4.h`、`buffer.h`、`naion/naion.h`，以及第三方的 `vendor/cjson.h` 和 `vendor/log.h`），`ccl.c`
 是唯一的源文件，它定义这些头文件的实现。`cpp/` 是 C++ 层：header-only 的公共库（Result API）加上它的
-测试，头文件通过 `../../c/` 引用 C 头文件，目标链接 `ccl_c`。
+测试。头文件用 `c/xxx.h` 引用 C 头文件，仓库根目录在头文件搜索路径里，目标链接 `ccl_c`。
 
 测试用 [doctest](https://github.com/doctest/doctest)（`cpl_test`）、cutest（`ccl_test`）和 naion 自带的
 测试程序（`naion_test`）。
@@ -54,6 +54,13 @@ ctest --test-dir build --output-on-failure
 naion 的 Go 实现在 `cgl` 仓库的 `naion/` 目录，Python 实现在 `cpl` 仓库的 `naion/` 目录。跨语言测试是
 `cpl/naion/test/csm_test.py`，它用 `--c-dir` 和 `--go-dir`（或环境变量 `NAION_C_DIR`、`NAION_GO_DIR`）
 指定这两个目录，默认取同级的仓库。
+
+identity（`cpp/utility/identity.hpp`：base32x 编码和 ObjectId 生成）的 Go 实现在 `cgl` 仓库的 `identity/`
+目录，Python 实现在 `cpl` 仓库的 `identity/` 目录。它的跨语言测试是 `cpl/identity/test/cross_test.py`。
+这个测试用 `go` 编译 Go peer，用 C 和 C++ 编译器（`cc` 和 `c++`，或 Visual Studio 的 `cl`）把
+`cpp/test/identity_peer.cpp` 和 `c/ccl.c` 编成 C++ peer。然后它在一台机器上比较三种语言的结果：网卡
+列表、机器指纹、base32x 的编码和解码、ObjectId 的布局。某个语言的工具链不存在时，测试跳过这个语言；
+加 `--strict` 可以让跳过算作失败。
 
 ## 各平台构建
 

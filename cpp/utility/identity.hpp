@@ -4,7 +4,8 @@
 // 32 symbols); the removed ILOV characters in turn act as padding markers (they are not in the
 // alphabet, so decoding is unambiguous):
 //   I=pad 1 bit, L=pad 2 bit, O=pad 3 bit, V=pad 4 bit
-// Bit for bit compatible with the Python/Go reference implementations:
+// Bit for bit compatible with the Go module (cgl/identity/identity.go) and the Python module
+// (cpl/identity/identity.py) of the other repositories:
 //   - Encode      encodes from left to right (high bits aligned); a tail shorter than 5 bits ends
 //                 with padding, and Decode restores the input completely;
 //   - EncodeForId encodes from right to left (low bits aligned); the gap falls on the padding at
@@ -16,11 +17,10 @@
 //   | 0  1  2  3 | 4  5  6  | 7  8  | 9 10 11 |
 //   |  TIMESTAMP |  MACHINE |  PID  | COUNTER |
 //   - TIMESTAMP: Unix seconds, big endian;
-//   - MACHINE  : first 3 bytes of the SHA256 of the sorted MAC list (comma-joined); the reference
-//                implementations do not agree on the source or the hash of the fingerprint
-//                (Go: MD5(MACs), Python: MD5(hostname)), so these 3 bytes are only a host
-//                fingerprint that stays stable on the same machine; byte for byte equality with
-//                the implementations in other languages is not promised;
+//   - MACHINE  : first 3 bytes of the SHA256 of the sorted MAC list (comma-joined). The Go module
+//                and the Python module read the same addresses (getifaddrs on Linux,
+//                GetAdaptersInfo on Windows) and derive the fingerprint in the same way, so the ids
+//                that the three languages generate on one machine carry the same 3 bytes;
 //                without a MAC it degrades to SHA256(host name)[:3], and to random when that
 //                fails as well;
 //   - PID      : big endian; when the PID is 1 (the init process of a container) a random value
@@ -41,6 +41,10 @@
 // naion (CryptGenRandom / getrandom), SHA256 through crypto; iphlpapi is loaded dynamically,
 // following the project convention, so that no static link dependency is added. On Windows the
 // registry functions of advapi32 are called directly, as the Windows client does.
+//
+// The cross-language test is cpl/identity/test/cross_test.py. It builds the peer program
+// cpp/test/identity_peer.cpp with this header, and it compares the results of the peer with the
+// results of the Go peer and of the Python module on one machine.
 
 #ifndef CPL_IDENTITY_HPP_ORCHESTRA_MEADOW_FURNITURE_TUNNEL_CIRCLE_POETRY
 #define CPL_IDENTITY_HPP_ORCHESTRA_MEADOW_FURNITURE_TUNNEL_CIRCLE_POETRY
