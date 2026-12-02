@@ -58,9 +58,9 @@ naion 的 Go 实现在 `cgl` 仓库的 `naion/` 目录，Python 实现在 `cpl` 
 identity（`cpp/utility/identity.hpp`：base32x 编码和 ObjectId 生成）的 Go 实现在 `cgl` 仓库的 `identity/`
 目录，Python 实现在 `cpl` 仓库的 `identity/` 目录。它的跨语言测试是 `cpl/identity/test/cross_test.py`。
 这个测试用 `go` 编译 Go peer，用 C 和 C++ 编译器（`cc` 和 `c++`，或 Visual Studio 的 `cl`）把
-`cpp/test/identity_peer.cpp` 和 `c/ccl.c` 编成 C++ peer。然后它在一台机器上比较三种语言的结果：网卡
-列表、机器指纹、base32x 的编码和解码、ObjectId 的布局。某个语言的工具链不存在时，测试跳过这个语言；
-加 `--strict` 可以让跳过算作失败。
+`cpp/test/identity_peer.cpp` 和 `c/ccl.c` 编成 C++ peer。然后它在一台机器上比较三种语言的结果：
+base32x 的编码和解码、ObjectId 的布局。三种语言的机器指纹（主机名的 SHA256）如果不同，测试只给出
+提示，不算失败。某个语言的工具链不存在时，测试跳过这个语言；加 `--strict` 可以让跳过算作失败。
 
 ## 各平台构建
 

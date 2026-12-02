@@ -6,10 +6,8 @@
 // you build it yourself:
 //   cc -std=gnu11 -I<ccl>/c -c <ccl>/c/ccl.c -o ccl.o
 //   c++ -std=c++11 -I<ccl>/cpp -I<ccl> identity_peer.cpp ccl.o -o identity_peer
-#include "../strings.hpp"
 #include "../utility/identity.hpp"
 
-#include <algorithm>
 #include <cstdint>
 #include <iostream>
 #include <string>
@@ -106,11 +104,6 @@ namespace {
 int main() {
     using namespace cpl;
     (void)cpl::naion::Init();
-
-    // The MAC list of this machine, sorted, and the host fingerprint that the ids carry.
-    std::vector<std::string> macs = cpl::identity::impl::CollectMacAddresses();
-    sort(macs.begin(), macs.end());
-    std::cout << "macs " << cpl::strings::Join(macs, ",") << "\n";
 
     const Result<Stream> id = cpl::identity::ObjectId::Generate();
     if (!id) {

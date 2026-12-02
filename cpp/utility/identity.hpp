@@ -17,12 +17,9 @@
 //   | 0  1  2  3 | 4  5  6  | 7  8  | 9 10 11 |
 //   |  TIMESTAMP |  MACHINE |  PID  | COUNTER |
 //   - TIMESTAMP: Unix seconds, big endian;
-//   - MACHINE  : first 3 bytes of the SHA256 of the sorted MAC list (comma-joined). The Go module
-//                and the Python module read the same addresses (getifaddrs on Linux,
-//                GetAdaptersInfo on Windows) and derive the fingerprint in the same way, so the ids
-//                that the three languages generate on one machine carry the same 3 bytes;
-//                without a MAC it degrades to SHA256(host name)[:3], and to random when that
-//                fails as well;
+//   - MACHINE  : first 3 bytes of the SHA256 of the host name (gethostname; the DNS host name on
+//                Windows). Reading the MAC addresses of the adapters is not tried: it is not
+//                available on every system. When there is no host name, the bytes are random;
 //   - PID      : big endian; when the PID is 1 (the init process of a container) a random value
 //                is used instead, as in the reference implementations;
 //   - COUNTER  : process-wide monotonically increasing counter seeded from system randomness,
@@ -38,9 +35,8 @@
 //   - Windows : the same derivation as the Windows client (system GUID ++ hardware UUID).
 //
 // Dependencies: includes the top-level base.hpp directly (Error/Result); randomness goes through
-// naion (CryptGenRandom / getrandom), SHA256 through crypto; iphlpapi is loaded dynamically,
-// following the project convention, so that no static link dependency is added. On Windows the
-// registry functions of advapi32 are called directly, as the Windows client does.
+// naion (CryptGenRandom / getrandom), SHA256 through crypto. On Windows the registry functions of
+// advapi32 are called directly, as the Windows client does.
 //
 // The cross-language test is cpl/identity/test/cross_test.py. It builds the peer program
 // cpp/test/identity_peer.cpp with this header, and it compares the results of the peer with the
@@ -53,7 +49,6 @@
 #include "../crypto.hpp" // cpl::crypto::impl::sha256 (host fingerprint)
 #include "../naion/naion.hpp" // cpl::naion::RandomBytesBuf (system randomness)
 
-#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <mutex>
@@ -62,7 +57,6 @@
 
 #ifdef _WIN32
 #include <windows.h>
-#include <iphlpapi.h>
 // The machine seed reads the registry through advapi32, the same import library the
 // Windows client links.
 #if defined(_MSC_VER)
@@ -70,12 +64,6 @@
 #endif
 #else
 #include <unistd.h>
-#if defined(__linux__)
-#include <ifaddrs.h>
-#include <net/if.h>
-#include <netpacket/packet.h>
-#include <sys/socket.h>
-#endif
 #endif
 
 using namespace std;
@@ -307,57 +295,13 @@ namespace cpl {
         };
 
         namespace impl {
-            // MAC string format identical to Go net.HardwareAddr.String(): lowercase hex separated by colons
-            inline string FormatMac(_In_ const uint8_t *addr, _In_ const size_t len) {
-                static const char kHex[] = "0123456789abcdef";
-                string mac{};
-                mac.reserve(len * 3);
-                for (size_t i = 0; i < len; i++) {
-                    if (!mac.empty()) {
-                        mac.push_back(':');
-                    }
-                    mac.push_back(kHex[(addr[i] >> 4) & 0xf]);
-                    mac.push_back(kHex[addr[i] & 0xf]);
-                }
-                return mac;
-            }
-
 #ifdef _WIN32
-            // iphlpapi is loaded dynamically, following the project convention (no new static link dependency); the module stays loaded until the process exits
-            inline vector<string> CollectMacAddresses() {
-                vector<string> macs{};
-                const HMODULE module = LoadLibraryA("iphlpapi.dll");
-                if (nullptr == module) {
-                    return macs;
-                }
-                using GetAdaptersInfoFunc = ULONG (WINAPI *)(PIP_ADAPTER_INFO, PULONG);
-                const auto getAdaptersInfo = reinterpret_cast<GetAdaptersInfoFunc>(
-                    GetProcAddress(module, "GetAdaptersInfo"));
-                if (nullptr == getAdaptersInfo) {
-                    return macs;
-                }
-                ULONG size = 0;
-                if (ERROR_BUFFER_OVERFLOW != getAdaptersInfo(nullptr, &size) || 0 == size) {
-                    return macs;
-                }
-                vector<uint8_t> buffer(size, 0);
-                auto *info = reinterpret_cast<PIP_ADAPTER_INFO>(buffer.data());
-                if (NO_ERROR != getAdaptersInfo(info, &size)) {
-                    return macs;
-                }
-                for (auto *adapter = info; nullptr != adapter; adapter = adapter->Next) {
-                    if (0 == adapter->AddressLength) {
-                        continue;
-                    }
-                    macs.push_back(FormatMac(adapter->Address, adapter->AddressLength));
-                }
-                return macs;
-            }
-
+            // The DNS host name: it is the name that gethostname gives on the other systems.
+            // GetComputerName gives the NetBIOS name, which is a different name (it is upper case).
             inline bool GetHostname(_Out_ string &host) {
                 char buffer[256]{};
                 DWORD size = sizeof(buffer);
-                if (0 == GetComputerNameA(buffer, &size)) {
+                if (0 == GetComputerNameExA(ComputerNameDnsHostname, buffer, &size)) {
                     return false;
                 }
                 host.assign(buffer, size);
@@ -441,33 +385,6 @@ namespace cpl {
                 return r.value();
             }
 #else
-#if defined(__linux__)
-            inline vector<string> CollectMacAddresses() {
-                vector<string> macs{};
-                struct ifaddrs *interfaces = nullptr;
-                if (0 != getifaddrs(&interfaces)) {
-                    return macs;
-                }
-                for (auto *ifa = interfaces; nullptr != ifa; ifa = ifa->ifa_next) {
-                    if (nullptr == ifa->ifa_addr || AF_PACKET != ifa->ifa_addr->sa_family) {
-                        continue;
-                    }
-                    const auto *sa = reinterpret_cast<const struct sockaddr_ll *>(ifa->ifa_addr);
-                    // sll_addr is an array inside the structure, so its address is never null.
-                    if (0 == sa->sll_halen) {
-                        continue;
-                    }
-                    macs.push_back(FormatMac(sa->sll_addr, sa->sll_halen));
-                }
-                freeifaddrs(interfaces);
-                return macs;
-            }
-#else
-            inline vector<string> CollectMacAddresses() {
-                return vector<string>{};
-            }
-#endif
-
             inline bool GetHostname(_Out_ string &host) {
                 char buffer[256]{};
                 if (0 != gethostname(buffer, sizeof(buffer))) {
@@ -589,19 +506,14 @@ namespace cpl {
                             counter = static_cast<uint32_t>(time(nullptr)) ^ 0x9e3779b9u;
                         }
                     }
-                    // Host fingerprint: MAC list (sorted, comma-joined) -> host name -> random
+                    // Host fingerprint: the first 3 bytes of the SHA256 of the host name. Random
+                    // bytes when there is no host name.
                     {
-                        auto macs = CollectMacAddresses();
-                        sort(macs.begin(), macs.end());
-                        if (!macs.empty()) {
-                            Hash3(machine, cpl::strings::Join(macs, ","));
+                        string host{};
+                        if (GetHostname(host) && !host.empty()) {
+                            Hash3(machine, host);
                         } else {
-                            string host{};
-                            if (GetHostname(host) && !host.empty()) {
-                                Hash3(machine, host);
-                            } else {
-                                RandomBytes(machine, sizeof(machine));
-                            }
+                            RandomBytes(machine, sizeof(machine));
                         }
                     }
                     // PID: when it is 1 (the init process of a container) a random value is used instead, as in the reference implementations, to avoid collisions between containers on the same host
