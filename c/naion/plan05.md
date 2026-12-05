@@ -554,12 +554,63 @@ Go 和 Python 的改造不纳入本次工作。为了给后续工作留下依据
 
 ## 附录 B：实施记录
 
-实施者在实施过程中填写本附录。
+实施者已在 2026-12-06 完成全部四个步骤。
 
 ### B.1 第 0 步的基线数字
 
-（待填写：机器配置、编译器版本、Ed448 签名、Ed448 验签、X448 的耗时，以及 naion 对照数字。）
+测量环境：Windows 主机，Intel Core Ultra 5 125U，MinGW-w64 gcc 16.2.0（`-O2`，x86-64）。上游 libdecaf 按 `arch_32` + `-DDECAF_WORD_BITS=32` 构建（见 B.2 第 1 条）。每个数字是 N=100 次的平均值；同一程序多次运行的波动约为 ±20%（笔记本功耗策略）。
+
+最终配对测量（两个基准程序背靠背运行）：
+
+| 操作 | 上游 libdecaf | naion448 移植（第 3 步） | naion 对照 |
+|---|---|---|---|
+| Ed448 签名（64 字节消息） | 97.8 µs | 153.9 µs | — |
+| Ed448 验签（64 字节消息） | 465.5 µs | 507.6 µs | — |
+| X448 | 394.5 µs | 449.4 µs | — |
+| Ed25519 签名 | — | — | 2211.0 µs |
+| Ed25519 验签 | — | — | 4247.8 µs |
+| X25519 | — | — | 1172.6 µs |
+| CSM c2s 加密+解密（64 字节载荷） | — | 2293.3 µs | 10183.7 µs |
+| CSM s2c 加密+解密（64 字节载荷） | — | 2144.6 µs | 9591.4 µs |
+
+结论：移植版的验签耗时约为上游的 1.09 倍，远优于 20 ms 的门槛；比 naion 的 Ed25519 验签快约 8 倍；CSM 往返约为 naion 的 1/5（naion 的 Ed25519 是其主要瓶颈）。
 
 ### B.2 实施过程中的决定
 
-（待填写。）
+1. **统一 32 位字长。** 上游只支持“架构字长 = 平台字长”的配置。强制 `arch_32` 之后，x86-64 平台默认的 `DECAF_WORD_BITS=64` 与 32 位域肢体混用，标量乘法静默损坏（derive/sign 输出错误，verify 正常）。修复方法是 MinGW 构建显式加 `-DDECAF_WORD_BITS=32`；MSVC x86 原生 32 位无需处理。移植版按 32 位肢体自包含，不存在此问题。
+2. **dom4 常量。** RFC 8032 的纯无 context 变体要求 `dom4 = "SigEd448" || 0x00 || 0x00`。上游用 `2 + word_is_zero(0) + word_is_zero(0)` 生成后两个字节，全 1 掩码截断到 `uint8_t` 恰好等于 0。移植版直接写 10 字节常量。
+3. **测试向量的预期修正。** y=0 是 curve448 上合法的 2 阶点（编码合法，密钥转换拒绝）；y=11 不在曲线上。最初的测试预期把这两条写反了（用 Python 验证时把分子符号写反），已按曲线上实际的点修正。
+4. **`ERR_RANDOM_PROVIDER` 不可达。** `naion_get_random_provider` 永不返回 NULL（未设置时回退系统提供方），所以加密路径不会产生该错误。测试改为覆盖提供方的正常路径。
+5. **类型改名。** 上游 `decaf_eddsa_448_keypair_t` 直译为 `naion448_sign_keypair` 会与同名函数冲突，类型改名为 `naion448_keypair`。
+6. **上游测试的编译补丁（仅临时目录内）。** MinGW/MSVC 编译上游 C++ 测试需要 `_aligned_malloc` 替代 `posix_memalign`、`_CRT_RAND_S` 替代 `rand()`、补 `<algorithm>` 头。这些补丁只影响上游测试，不影响移植的代码。
+7. **篡改测试的错误码预期。** 引擎的 server 解密是“先解密后验签”：签名区单字节翻转报 `ERR_VERIFY_FAILED`（-4），密文体翻转报 `ERR_CRYPTO`（-3）。同理，跨变体互斥测试中 naion 服务端解 naion448 包也报 -3 而非 -4。测试按实际语义断言“必须失败”。
+8. **CA 客户端 `create` 只存储服务器公钥。** Ed448 点校验延迟到首次使用（`encrypt` 报 `ERR_CRYPTO`），与 naion 引擎的既有行为一致。
+9. **测试向量增加 CA 种子。** 计划只规定了 Client/Server 两个种子；CA 证书和 SESSION 握手需要 CA 密钥，所以向量输入增加 `CA 种子 = 0x03×32`，已同步写入 PROTOCOL.md。
+10. **musl 静态构建的既有失败。** `cpl_test` 的 11 个 `cpl::plugin::loader` 断言在完全静态的 musl 二进制上失败（`dlopen("libc.so")` 不可能成功）。用第 2 步提交（4d2c8ca）的基线源码复测，失败集合完全相同，证明这是与本次改动无关的环境限制。其余 250 个用例全部通过。
+11. **MSVC v141_xp 的验证路径。** 仓库里的 `build_cl.bat` 和 BUILD.md 第 1 节指向另一台机器的 VS 路径。本机用 VS2022 BuildTools 等价复现：命令行构建用 `-vcvars_ver=14.16`（否则 v141 链接器与新版 CRT 库出现 `___guard_eh_cont_table` 未解析）；XP 构建用 VS 生成器 `-T v141_xp`（BUILD.md 第 4 节原样可用）。
+
+### B.3 工具链验证结果（8.3）
+
+| 环境 | 版本 | 结果 |
+|---|---|---|
+| MinGW gcc | 16.2.0，x86-64，`-O2` | C 层编译无警告。`ccl_test` 31/31、`naion_test` 144/144、`cpl_test` SUCCESS。 |
+| MSVC v141（命令行） | 14.16.27023，x86 | C 层编译无警告。`ccl_test` 31/31、`naion_test` 144/144、`cpl_test` SUCCESS（236 用例）。 |
+| MSVC v141_xp（VS 生成器） | 同上，7.1A SDK，静态 CRT | 构建成功（仅 MSB8051 弃用提示），本机运行全部通过。 |
+| musl（Alpine 容器） | gcc 15.2.0，全静态 | C 层零警告。`ccl_test` 31/31、`naion_test` 144/144、`cpl_test` 250/261（11 个 plugin dlopen 失败为既有限制，见 B.2 第 10 条）。 |
+| Linux（10.0.0.35） | Debian 13，内核 6.12.118 | 静态 musl 二进制直接运行：`ccl_test` OK（31）、`naion_test` 144/144。 |
+| Windows XP（10.0.0.37） | XP SP3（5.1.2600） | `build_xp` 产物运行：`ccl_test` OK（31）、`naion_test` 144/144。 |
+
+### B.4 性能和栈占用（8.4）
+
+性能数字见 B.1 的配对表。栈占用用 `gcc -O2 -fstack-usage`（x86-64）测量，按调用链求和取最深路径：
+
+| 入口函数 | 最大栈占用 |
+|---|---|
+| `naion448_sign` | 2384 字节 |
+| `naion448_sign_verify` | 6320 字节 |
+| `naion448_x448` | 576 字节 |
+| `naion448_csm_client_encrypt` | 2912 字节 |
+| `naion448_csm_server_decrypt` | 6816 字节 |
+| `naion448_csm_sess_server_handshake` | 6592 字节 |
+
+全部远低于 32 KB 的完成标准（最大约为门槛的 21%）。对照：`naion_csm_server_decrypt` 为 3248 字节。
