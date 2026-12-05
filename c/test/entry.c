@@ -3,6 +3,7 @@
 
 CuSuite* TestUtilityCryptoSuite();
 CuSuite* TestCodecSuite();
+CuSuite* TestNaion448Suite();
 
 static int RunAllTests(void) {
     CuString *output = CuStringNew();
@@ -10,6 +11,7 @@ static int RunAllTests(void) {
 
     CuSuiteAddSuite(suite, TestUtilityCryptoSuite());
     CuSuiteAddSuite(suite, TestCodecSuite());
+    CuSuiteAddSuite(suite, TestNaion448Suite());
 
     CuSuiteRun(suite);
     CuSuiteSummary(suite, output);
