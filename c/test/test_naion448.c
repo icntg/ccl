@@ -573,6 +573,869 @@ static void test_naion448_arguments(CuTest *tc) {
 }
 
 /* ------------------------------------------------------------------------- */
+/* CSM (curve448 variant of the Layer 3-5 engines)                           */
+/* ------------------------------------------------------------------------- */
+
+static uint8_t csm_seed_a[32];  /* 0x01 x 32, client */
+static uint8_t csm_seed_b[32];  /* 0x02 x 32, server */
+static uint8_t csm_seed_ca[32]; /* 0x03 x 32, CA */
+
+static void csm_setup_seeds(void) {
+    memset(csm_seed_a, 0x01, sizeof(csm_seed_a));
+    memset(csm_seed_b, 0x02, sizeof(csm_seed_b));
+    memset(csm_seed_ca, 0x03, sizeof(csm_seed_ca));
+}
+
+/* Build the deterministic test pair: client holds the server identity. */
+static void csm_make_pair(CuTest *tc, naion448_csm_client *client, naion448_csm_server *server) {
+    csm_setup_seeds();
+    naion_set_random_provider(test_random_provider);
+    CuAssertTrue(tc, naion448_csm_server_create(server, csm_seed_b) == NAION448_CSM_OK);
+    CuAssertTrue(tc, naion448_csm_client_create(client, csm_seed_a,
+                                                 server->ed_public_key) ==
+                      NAION448_CSM_OK);
+}
+
+/* CA fixture: returns a CA key pair and writes CA-sign(server_ed_pk). */
+static void csm_make_ca(CuTest *tc, naion448_keypair *ca, uint8_t casig[114]) {
+    naion448_keypair server_kp;
+    csm_setup_seeds();
+    naion_set_random_provider(test_random_provider);
+    CuAssertTrue(tc, naion448_sign_keypair(ca, csm_seed_ca) == NAION448_OK);
+    CuAssertTrue(tc, naion448_sign_keypair(&server_kp, csm_seed_b) == NAION448_OK);
+    CuAssertTrue(tc, naion448_sign(casig, ca, server_kp.public_key,
+                                    naion448_sign_PUBLICKEYBYTES) == NAION448_OK);
+}
+
+static void test_naion448_csm_create_wipe(CuTest *tc) {
+    naion448_csm_client client;
+    naion448_csm_server server;
+    int i;
+
+    csm_make_pair(tc, &client, &server);
+    for (i = 0; i < 32; i++) {
+        CuAssertIntEquals(tc, 0x01, client.ed_seed[i]);
+        CuAssertIntEquals(tc, 0x02, server.ed_seed[i]);
+    }
+    CuAssertTrue(tc, !server.client_public_key_initialized);
+    CuAssertIntEquals(tc, NAION448_CSM_ERR_INVALID_ARGUMENT,
+                      naion448_csm_client_create(NULL, csm_seed_a,
+                                                 server.ed_public_key));
+    CuAssertIntEquals(tc, NAION448_CSM_ERR_INVALID_ARGUMENT,
+                      naion448_csm_client_create(&client, NULL,
+                                                 server.ed_public_key));
+    CuAssertIntEquals(tc, NAION448_CSM_ERR_INVALID_ARGUMENT,
+                      naion448_csm_client_create(&client, csm_seed_a, NULL));
+    CuAssertIntEquals(tc, NAION448_CSM_ERR_INVALID_ARGUMENT,
+                      naion448_csm_server_create(NULL, csm_seed_b));
+
+    naion448_csm_client_wipe(&client);
+    naion448_csm_server_wipe(&server);
+    for (i = 0; i < 32; i++) {
+        CuAssertIntEquals(tc, 0, client.ed_seed[i]);
+        CuAssertIntEquals(tc, 0, server.ed_seed[i]);
+    }
+    naion448_csm_client_wipe(NULL);
+    naion448_csm_server_wipe(NULL);
+    (void) i;
+}
+
+static void test_naion448_csm_roundtrip(CuTest *tc) {
+    naion448_csm_client client;
+    naion448_csm_server server;
+    uint8_t pkt[1024], out[1024], msg[16];
+    size_t plen = 0, olen = 0;
+    int i;
+
+    csm_make_pair(tc, &client, &server);
+    for (i = 0; i < 16; i++) {
+        msg[i] = (uint8_t) i;
+    }
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_client_encrypt(&client, msg, sizeof(msg), pkt,
+                                                  sizeof(pkt), &plen));
+    CuAssertIntEquals(tc, (int) naion448_csm_client_encrypt_size(16), (int) plen);
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_server_decrypt(&server, pkt, plen, out,
+                                                  sizeof(out), &olen));
+    CuAssertIntEquals(tc, 16, (int) olen);
+    CuAssertTrue(tc, memcmp(msg, out, 16) == 0);
+    CuAssertTrue(tc, server.client_public_key_initialized);
+
+    /* server -> client */
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_server_encrypt(&server, msg, sizeof(msg), pkt,
+                                                  sizeof(pkt), &plen));
+    CuAssertIntEquals(tc, (int) naion448_csm_server_encrypt_size(16), (int) plen);
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_client_decrypt(&client, pkt, plen, out,
+                                                  sizeof(out), &olen));
+    CuAssertIntEquals(tc, 16, (int) olen);
+    CuAssertTrue(tc, memcmp(msg, out, 16) == 0);
+
+    /* Empty payload is refused. */
+    CuAssertIntEquals(tc, NAION448_CSM_ERR_NO_DATA,
+                      naion448_csm_client_encrypt(&client, msg, 0, pkt,
+                                                  sizeof(pkt), &plen));
+    CuAssertIntEquals(tc, 0, (int) plen);
+}
+
+static void test_naion448_csm_nonce_modes(CuTest *tc) {
+    naion448_csm_client client;
+    naion448_csm_server server;
+    uint8_t pkt[1024], out[1024], msg[8];
+    size_t plen = 0, olen = 0;
+    int mode;
+
+    csm_make_pair(tc, &client, &server);
+    memset(msg, 0xAB, sizeof(msg));
+    for (mode = 0; mode <= 1; mode++) {
+        CuAssertIntEquals(tc, NAION448_CSM_OK,
+                          naion448_csm_client_encrypt_ex(&client, msg, sizeof(msg),
+                                                         pkt, sizeof(pkt), &plen, mode));
+        CuAssertIntEquals(tc, (int) naion448_csm_client_encrypt_size_ex(8, mode),
+                          (int) plen);
+        CuAssertIntEquals(tc, NAION448_CSM_OK,
+                          naion448_csm_server_decrypt_ex(&server, pkt, plen, out,
+                                                         sizeof(out), &olen, mode));
+        CuAssertTrue(tc, olen == 8 && memcmp(msg, out, 8) == 0);
+    }
+
+    /* Mode mismatch must fail in both directions.  A derived packet is too
+     * short for random mode (-1); a random packet opened in derived mode
+     * fails the AEAD (-3). */
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_client_encrypt_ex(&client, msg, 8, pkt,
+                                                     sizeof(pkt), &plen,
+                                                     NAION448_CSM_NONCE_DERIVED));
+    CuAssertTrue(tc, naion448_csm_server_decrypt_ex(&server, pkt, plen, out,
+                                                    sizeof(out), &olen,
+                                                    NAION448_CSM_NONCE_RANDOM) !=
+                 NAION448_CSM_OK);
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_client_encrypt_ex(&client, msg, 8, pkt,
+                                                     sizeof(pkt), &plen,
+                                                     NAION448_CSM_NONCE_RANDOM));
+    CuAssertTrue(tc, naion448_csm_server_decrypt_ex(&server, pkt, plen, out,
+                                                    sizeof(out), &olen,
+                                                    NAION448_CSM_NONCE_DERIVED) !=
+                 NAION448_CSM_OK);
+}
+
+static void test_naion448_csm_tamper(CuTest *tc) {
+    naion448_csm_client client;
+    naion448_csm_server server;
+    uint8_t pkt[1024], out[1024], msg[8];
+    uint8_t copy[1024];
+    size_t plen = 0, olen = 0;
+    size_t i;
+
+    csm_make_pair(tc, &client, &server);
+    memset(msg, 0x11, sizeof(msg));
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_client_encrypt(&client, msg, sizeof(msg), pkt,
+                                                  sizeof(pkt), &plen));
+
+    /* Every single-byte flip must fail: flips in the signature fail the
+     * Ed448 check, flips in the body fail the AEAD or the signature. */
+    for (i = 0; i < plen; i++) {
+        int b;
+        for (b = 0; b < 8; b++) {
+            memcpy(copy, pkt, plen);
+            copy[i] ^= (uint8_t) (1 << b);
+            CuAssertTrue(tc, naion448_csm_server_decrypt(&server, copy, plen, out,
+                                                         sizeof(out), &olen) !=
+                         NAION448_CSM_OK);
+        }
+    }
+
+    /* Truncation must fail. */
+    for (i = 0; i < plen; i++) {
+        CuAssertTrue(tc, naion448_csm_server_decrypt(&server, pkt, i, out,
+                                                     sizeof(out), &olen) !=
+                     NAION448_CSM_OK);
+    }
+}
+
+static void test_naion448_csm_sizes_and_budget(CuTest *tc) {
+    /* Plan 6.2: overhead 186/210, max client payload 781/757, server 838/814. */
+    CuAssertIntEquals(tc, 186, (int) NAION448_CSM_COMPACT_PACKET_OVERHEAD);
+    CuAssertIntEquals(tc, 210, (int) NAION448_CSM_PACKET_OVERHEAD);
+    CuAssertIntEquals(tc, 781,
+                      (int) NAION448_CSM_COMPACT_MAX_CLIENT_PAYLOAD_BYTES);
+    CuAssertIntEquals(tc, 757, (int) NAION448_CSM_MAX_CLIENT_PAYLOAD_BYTES);
+    CuAssertIntEquals(tc, 838,
+                      (int) NAION448_CSM_COMPACT_MAX_SERVER_PAYLOAD_BYTES);
+    CuAssertIntEquals(tc, 814, (int) NAION448_CSM_MAX_SERVER_PAYLOAD_BYTES);
+    CuAssertIntEquals(tc, 171, (int) NAION448_CSM_CA_CERT_BYTES);
+    CuAssertIntEquals(tc, 227, (int) NAION448_CSM_SESS_CLIENT_HELLO_BYTES);
+    CuAssertIntEquals(tc, 341, (int) NAION448_CSM_SESS_SERVER_RESPONSE_BYTES);
+    CuAssertIntEquals(tc, 154, (int) NAION448_CSM_SESS_PACKET_OVERHEAD);
+    CuAssertIntEquals(tc, 870,
+                      (int) NAION448_CSM_SESS_MAX_CLIENT_PAYLOAD_BYTES);
+}
+
+static void test_naion448_csm_udp_budget(CuTest *tc) {
+    naion448_csm_client client;
+    naion448_csm_server server;
+    uint8_t pkt[2048], out[2048];
+    size_t plen = 0, olen = 0;
+    size_t max = NAION448_CSM_COMPACT_MAX_CLIENT_PAYLOAD_BYTES;
+
+    csm_make_pair(tc, &client, &server);
+    /* Maximum payload fits exactly into a 1024-byte datagram. */
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_client_encrypt(&client, out, max, pkt,
+                                                  sizeof(pkt), &plen));
+    CuAssertTrue(tc, plen <= NAION448_CSM_MAX_UDP_DATAGRAM_BYTES);
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_server_decrypt(&server, pkt, plen, out,
+                                                  sizeof(out), &olen));
+    CuAssertTrue(tc, olen == max);
+
+    /* One byte more exceeds the UDP budget (still encrypts, too long for UDP). */
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_client_encrypt(&client, out, max + 1, pkt,
+                                                  sizeof(pkt), &plen));
+    CuAssertTrue(tc, plen > NAION448_CSM_MAX_UDP_DATAGRAM_BYTES);
+
+    /* Buffer too small is refused. */
+    CuAssertIntEquals(tc, NAION448_CSM_ERR_BUFFER_TOO_SMALL,
+                      naion448_csm_client_encrypt(&client, out, 16, pkt,
+                                                  naion448_csm_client_encrypt_size(16) - 1,
+                                                  &plen));
+}
+
+static void test_naion448_csm_bad_identity(CuTest *tc) {
+    naion448_csm_client client;
+    naion448_csm_server server;
+    uint8_t bad_pk[57];
+    uint8_t pkt[1024], msg[8];
+    size_t plen = 0;
+
+    csm_setup_seeds();
+    naion_set_random_provider(test_random_provider);
+
+    /* A client pointed at a non-Ed448 point cannot encrypt. */
+    memset(bad_pk, 0, 57);
+    bad_pk[0] = 11;   /* off-curve y */
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_server_create(&server, csm_seed_b));
+    /* create only stores the server key; the point check happens when the
+     * key is first used, so encrypt fails with a crypto error. */
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_client_create(&client, csm_seed_a, bad_pk));
+    CuAssertIntEquals(tc, NAION448_CSM_ERR_CRYPTO,
+                      naion448_csm_client_encrypt(&client, msg, sizeof(msg), pkt,
+                                                  sizeof(pkt), &plen));
+
+    /* A server that learnt an off-curve client key cannot encrypt back. */
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_server_create(&server, csm_seed_b));
+    memcpy(server.client_ed_public_key, bad_pk, 57);
+    server.client_public_key_initialized = 1;
+    CuAssertIntEquals(tc, NAION448_CSM_ERR_CRYPTO,
+                      naion448_csm_server_encrypt(&server, msg, sizeof(msg), pkt,
+                                                  sizeof(pkt), &plen));
+}
+
+static void test_naion448_csm_state_errors(CuTest *tc) {
+    naion448_csm_client client;
+    naion448_csm_server server;
+    uint8_t pkt[1024], msg[8];
+    size_t plen = 0;
+
+    csm_make_pair(tc, &client, &server);
+    /* Server cannot encrypt before learning the client key. */
+    CuAssertIntEquals(tc, NAION448_CSM_ERR_STATE,
+                      naion448_csm_server_encrypt(&server, msg, sizeof(msg), pkt,
+                                                  sizeof(pkt), &plen));
+    /* NULL parameters. */
+    CuAssertIntEquals(tc, NAION448_CSM_ERR_INVALID_ARGUMENT,
+                      naion448_csm_client_encrypt(NULL, msg, 8, pkt, sizeof(pkt),
+                                                  &plen));
+    CuAssertIntEquals(tc, NAION448_CSM_ERR_INVALID_ARGUMENT,
+                      naion448_csm_client_encrypt(&client, NULL, 8, pkt,
+                                                  sizeof(pkt), &plen));
+    CuAssertIntEquals(tc, NAION448_CSM_ERR_INVALID_ARGUMENT,
+                      naion448_csm_client_encrypt(&client, msg, 8, pkt,
+                                                  sizeof(pkt), NULL));
+    CuAssertIntEquals(tc, NAION448_CSM_ERR_INVALID_ARGUMENT,
+                      naion448_csm_server_decrypt(NULL, pkt, 100, pkt, 100, &plen));
+}
+
+/* ----- CSM-CA ----- */
+
+static void test_naion448_csm_ca_flow(CuTest *tc) {
+    naion448_keypair ca;
+    naion448_csm_ca_client client;
+    naion448_csm_ca_server server;
+    uint8_t casig[114], m1[256], pkt[1024], out[1024], msg[12];
+    size_t mlen = 0, plen = 0, olen = 0;
+
+    csm_make_ca(tc, &ca, casig);
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_ca_server_create(&server, csm_seed_b, casig));
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_ca_client_create(&client, csm_seed_a,
+                                                    ca.public_key));
+    CuAssertTrue(tc, !client.server_key_verified);
+
+    CuAssertIntEquals(tc, 171,
+                      (int) naion448_csm_ca_handshake_response_size());
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_ca_handshake_response(&server, m1, sizeof(m1),
+                                                         &mlen));
+    CuAssertIntEquals(tc, 171, (int) mlen);
+
+    /* Wrong certificate length is refused. */
+    CuAssertIntEquals(tc, NAION448_CSM_ERR_INVALID_ARGUMENT,
+                      naion448_csm_ca_handshake_verify(&client, m1, mlen - 1));
+    CuAssertIntEquals(tc, NAION448_CSM_ERR_INVALID_ARGUMENT,
+                      naion448_csm_ca_handshake_verify(&client, m1, mlen + 1));
+
+    /* A tampered certificate is refused. */
+    {
+        uint8_t bad[256];
+        size_t i;
+        memcpy(bad, m1, mlen);
+        bad[0] ^= 0x01;
+        CuAssertIntEquals(tc, NAION448_CSM_ERR_VERIFY_FAILED,
+                          naion448_csm_ca_handshake_verify(&client, bad, mlen));
+        for (i = 0; i < mlen; i++) {
+            memcpy(bad, m1, mlen);
+            bad[i] ^= 0x80;
+            if (naion448_csm_ca_handshake_verify(&client, bad, mlen) !=
+                NAION448_CSM_ERR_VERIFY_FAILED) {
+                CuFail(tc, "tampered CA cert accepted");
+            }
+        }
+    }
+
+    /* The wrong CA key rejects the honest certificate. */
+    {
+        naion448_csm_ca_client other;
+        naion448_keypair not_ca;
+        CuAssertIntEquals(tc, NAION448_OK,
+                          naion448_sign_keypair(&not_ca, csm_seed_a));
+        CuAssertIntEquals(tc, NAION448_CSM_OK,
+                          naion448_csm_ca_client_create(&other, csm_seed_a,
+                                                        not_ca.public_key));
+        CuAssertIntEquals(tc, NAION448_CSM_ERR_VERIFY_FAILED,
+                          naion448_csm_ca_handshake_verify(&other, m1, mlen));
+    }
+
+    /* Encrypt before the handshake is refused. */
+    CuAssertIntEquals(tc, NAION448_CSM_ERR_STATE,
+                      naion448_csm_ca_client_encrypt(&client, (const uint8_t *) "x",
+                                                     1, pkt, sizeof(pkt), &plen));
+
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_ca_handshake_verify(&client, m1, mlen));
+    CuAssertTrue(tc, client.server_key_verified);
+
+    /* Full CA roundtrip. */
+    memset(msg, 0x44, sizeof(msg));
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_ca_client_encrypt(&client, msg, sizeof(msg),
+                                                     pkt, sizeof(pkt), &plen));
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_ca_server_decrypt(&server, pkt, plen, out,
+                                                     sizeof(out), &olen));
+    CuAssertTrue(tc, olen == 12 && memcmp(msg, out, 12) == 0);
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_ca_server_encrypt(&server, msg, sizeof(msg),
+                                                     pkt, sizeof(pkt), &plen));
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_ca_client_decrypt(&client, pkt, plen, out,
+                                                     sizeof(out), &olen));
+    CuAssertTrue(tc, olen == 12 && memcmp(msg, out, 12) == 0);
+}
+
+/* ----- CSM-SESSION ----- */
+
+static void sess_make_pair(CuTest *tc, naion448_csm_sess_client *client,
+                           naion448_csm_sess_server *server) {
+    naion448_keypair ca;
+    uint8_t casig[114];
+    csm_make_ca(tc, &ca, casig);
+    CuAssertTrue(tc, naion448_csm_sess_server_create(server, csm_seed_b, casig) ==
+                      NAION448_CSM_OK);
+    CuAssertTrue(tc, naion448_csm_sess_client_create(client, csm_seed_a,
+                                                      ca.public_key) ==
+                      NAION448_CSM_OK);
+}
+
+static void sess_handshake(CuTest *tc, naion448_csm_sess_client *client,
+                           naion448_csm_sess_server *server) {
+    uint8_t hello[227], m1[341];
+    size_t mlen = 0;
+    CuAssertTrue(tc, naion448_csm_sess_client_hello(client, hello) ==
+                      NAION448_CSM_OK);
+    CuAssertTrue(tc, naion448_csm_sess_server_handshake(server, hello, m1,
+                                                         sizeof(m1), &mlen) ==
+                      NAION448_CSM_OK);
+    CuAssertTrue(tc, mlen == 341);
+    CuAssertTrue(tc, naion448_csm_sess_client_finish(client, m1, mlen) ==
+                      NAION448_CSM_OK);
+}
+
+static void test_naion448_csm_sess_flow(CuTest *tc) {
+    naion448_csm_sess_client client;
+    naion448_csm_sess_server server;
+    uint8_t pkt[1024], out[1024], msg[16];
+    size_t plen = 0, olen = 0;
+    int i;
+
+    sess_make_pair(tc, &client, &server);
+    CuAssertTrue(tc, !client.handshake_complete);
+    CuAssertTrue(tc, !server.handshake_complete);
+
+    /* Traffic before the handshake is refused. */
+    memset(msg, 0x77, sizeof(msg));
+    CuAssertIntEquals(tc, NAION448_CSM_ERR_STATE,
+                      naion448_csm_sess_client_encrypt(&client, msg, sizeof(msg),
+                                                       pkt, sizeof(pkt), &plen));
+    CuAssertIntEquals(tc, NAION448_CSM_ERR_STATE,
+                      naion448_csm_sess_client_decrypt(&client, pkt, 200, out,
+                                                       sizeof(out), &olen));
+    CuAssertIntEquals(tc, NAION448_CSM_ERR_STATE,
+                      naion448_csm_sess_server_encrypt(&server, msg, sizeof(msg),
+                                                       pkt, sizeof(pkt), &plen));
+    CuAssertIntEquals(tc, NAION448_CSM_ERR_STATE,
+                      naion448_csm_sess_server_decrypt(&server, pkt, 200, out,
+                                                       sizeof(out), &olen));
+
+    sess_handshake(tc, &client, &server);
+    CuAssertTrue(tc, client.handshake_complete);
+    CuAssertTrue(tc, server.handshake_complete);
+
+    for (i = 0; i < 16; i++) {
+        msg[i] = (uint8_t) (0xF0 ^ i);
+    }
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_sess_client_encrypt(&client, msg, sizeof(msg),
+                                                       pkt, sizeof(pkt), &plen));
+    CuAssertIntEquals(tc, (int) naion448_csm_sess_client_encrypt_size(16),
+                      (int) plen);
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_sess_server_decrypt(&server, pkt, plen, out,
+                                                       sizeof(out), &olen));
+    CuAssertTrue(tc, olen == 16 && memcmp(msg, out, 16) == 0);
+
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_sess_server_encrypt(&server, msg, sizeof(msg),
+                                                       pkt, sizeof(pkt), &plen));
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_sess_client_decrypt(&client, pkt, plen, out,
+                                                       sizeof(out), &olen));
+    CuAssertTrue(tc, olen == 16 && memcmp(msg, out, 16) == 0);
+
+    /* Both sides derived the same session key. */
+    CuAssertTrue(tc, memcmp(client.session_aead_key, server.session_aead_key,
+                            sizeof(client.session_aead_key)) == 0);
+}
+
+static void test_naion448_csm_sess_rejects(CuTest *tc) {
+    naion448_csm_sess_client client;
+    naion448_csm_sess_server server;
+    naion448_keypair ca;
+    uint8_t casig[114], hello[227], m1[341], bad[341];
+    size_t mlen = 0, i;
+
+    sess_make_pair(tc, &client, &server);
+
+    /* A tampered CLIENT_HELLO is refused and leaves the server untouched. */
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_sess_client_hello(&client, hello));
+    for (i = 0; i < sizeof(hello); i++) {
+        memcpy(bad, hello, sizeof(hello));
+        bad[i] ^= 0x01;
+        if (naion448_csm_sess_server_handshake(&server, bad, m1, sizeof(m1),
+                                               &mlen) != NAION448_CSM_ERR_VERIFY_FAILED) {
+            CuFail(tc, "tampered hello accepted");
+            break;
+        }
+    }
+    CuAssertTrue(tc, !server.handshake_complete);
+
+    /* Honest handshake, then tampered SERVER_RESPONSE is refused by the
+     * client and the client stays un-handshaken. */
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_sess_server_handshake(&server, hello, m1,
+                                                         sizeof(m1), &mlen));
+    for (i = 0; i < mlen; i++) {
+        memcpy(bad, m1, mlen);
+        bad[i] ^= 0x01;
+        if (naion448_csm_sess_client_finish(&client, bad, mlen) !=
+            NAION448_CSM_ERR_VERIFY_FAILED) {
+            CuFail(tc, "tampered server response accepted");
+            break;
+        }
+    }
+    CuAssertTrue(tc, !client.handshake_complete);
+
+    /* Wrong length is refused. */
+    CuAssertIntEquals(tc, NAION448_CSM_ERR_INVALID_ARGUMENT,
+                      naion448_csm_sess_client_finish(&client, m1, mlen - 1));
+
+    /* A client with a different CA trust anchor rejects the response. */
+    {
+        naion448_csm_sess_client other;
+        naion448_keypair not_ca;
+        CuAssertIntEquals(tc, NAION448_OK,
+                          naion448_sign_keypair(&not_ca, csm_seed_a));
+        CuAssertIntEquals(tc, NAION448_CSM_OK,
+                          naion448_csm_sess_client_create(&other, csm_seed_a,
+                                                          not_ca.public_key));
+        CuAssertIntEquals(tc, NAION448_CSM_ERR_VERIFY_FAILED,
+                          naion448_csm_sess_client_finish(&other, m1, mlen));
+    }
+    (void) ca;
+    (void) casig;
+}
+
+static void test_naion448_csm_sess_tamper(CuTest *tc) {
+    naion448_csm_sess_client client;
+    naion448_csm_sess_server server;
+    uint8_t pkt[1024], bad[1024], out[1024], msg[8];
+    size_t plen = 0, olen = 0, i;
+
+    sess_make_pair(tc, &client, &server);
+    sess_handshake(tc, &client, &server);
+    memset(msg, 0x22, sizeof(msg));
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_sess_client_encrypt(&client, msg, sizeof(msg),
+                                                       pkt, sizeof(pkt), &plen));
+    for (i = 0; i < plen; i++) {
+        memcpy(bad, pkt, plen);
+        bad[i] ^= 0x80;
+        CuAssertIntEquals(tc, NAION448_CSM_ERR_VERIFY_FAILED,
+                          naion448_csm_sess_server_decrypt(&server, bad, plen, out,
+                                                           sizeof(out), &olen));
+    }
+    for (i = 0; i < plen; i++) {
+        CuAssertTrue(tc, naion448_csm_sess_server_decrypt(&server, pkt, i, out,
+                                                          sizeof(out), &olen) !=
+                     NAION448_CSM_OK);
+    }
+}
+
+/* ----- coexistence and mutual exclusion with naion ----- */
+
+static void test_naion448_csm_coexistence(CuTest *tc) {
+    naion448_csm_client c448_client;
+    naion448_csm_server c448_server;
+    naion_csm_client c_client;
+    naion_csm_server c_server;
+    uint8_t pkt[1024], out[1024], msg[8];
+    size_t plen = 0, olen = 0;
+
+    csm_setup_seeds();
+    naion_set_random_provider(test_random_provider);
+
+    /* Both variants run in the same process. */
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_server_create(&c448_server, csm_seed_b));
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_client_create(&c448_client, csm_seed_a,
+                                                 c448_server.ed_public_key));
+    CuAssertIntEquals(tc, NAION_CSM_OK,
+                      naion_csm_server_create(&c_server, csm_seed_b));
+    CuAssertIntEquals(tc, NAION_CSM_OK,
+                      naion_csm_client_create(&c_client, csm_seed_a,
+                                             c_server.ed_public_key));
+
+    memset(msg, 0x99, sizeof(msg));
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_client_encrypt(&c448_client, msg, 8, pkt,
+                                                  sizeof(pkt), &plen));
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_server_decrypt(&c448_server, pkt, plen, out,
+                                                  sizeof(out), &olen));
+    CuAssertIntEquals(tc, NAION_CSM_OK,
+                      naion_csm_client_encrypt(&c_client, msg, 8, pkt,
+                                               sizeof(pkt), &plen));
+    CuAssertIntEquals(tc, NAION_CSM_OK,
+                      naion_csm_server_decrypt(&c_server, pkt, plen, out,
+                                               sizeof(out), &olen));
+
+    /* Mutual exclusion: naion cannot open naion448 packets and vice versa. */
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_client_encrypt(&c448_client, msg, 8, pkt,
+                                                  sizeof(pkt), &plen));
+    CuAssertTrue(tc, naion_csm_server_decrypt(&c_server, pkt, plen, out,
+                                              sizeof(out), &olen) != NAION_CSM_OK);
+
+    CuAssertIntEquals(tc, NAION_CSM_OK,
+                      naion_csm_client_encrypt(&c_client, msg, 8, pkt,
+                                               sizeof(pkt), &plen));
+    CuAssertTrue(tc, naion448_csm_server_decrypt(&c448_server, pkt, plen, out,
+                                                 sizeof(out), &olen) !=
+                 NAION448_CSM_OK);
+}
+
+/* ------------------------------------------------------------------------- */
+/* Deterministic CSM vectors (PROTOCOL.md, curve448 variant section) */
+/* ------------------------------------------------------------------------- */
+
+/* The inputs follow the naion vector convention: client seed 0x01*32, server
+ * seed 0x02*32, CA seed 0x03*32, the random provider fills 0x5A, the payload
+ * is 16 incrementing bytes.  Only the C implementation can reproduce these
+ * vectors until the Go and Python ports are synchronized. */
+static const char vec_server_ed_pk[] =
+    "2eed8972539f15a26cc5c83d342ce1986f82ada1646b1410c03f0cf11a541990c6e68a7f"
+    "f8779531931cacde9d6add807ead2d89581f9e2900";
+static const char vec_client_ed_pk[] =
+    "b95982b46f9bebc5675733aafe2f92f059660869ec93bcd50ec83d3d714c3ca5cc341c9e"
+    "0ad4594d281982938cdf2d2b195f4c19698a093500";
+static const char vec_ca_ed_pk[] =
+    "514c9911da1e082313bccebb9129571ac1cd6e73f4e6543fafb9f40334c9e4396ad00658"
+    "9694301e0d715f4f3c841cc0ab558a37fb3e4acc00";
+static const char vec_ca_sig[] =
+    "b8e71828e173f1d59d03ca110a9427a828949f400680a8ab48ed438ceb357e7336930175"
+    "a937b246ad2cea53ac30d3fd1dd8a9a6fc4a4b78005df5ba0dca63e5b7d68c08998edc2c"
+    "eb0c6a22c939ff25101a4e0de866297b107df163d0017a50f927f8d428f25b55f7797457"
+    "74c6e0c83700";
+static const char vec_c2s_derived[] =
+    "2d815c896674f0b4b639d651bc13c86d4054e3b537bfeb56c334b34269f34b813c4a2ffb"
+    "393ce97cbc96a13a05f28b6f656cfec3efd2fbbb00fb18e6f537d054b52b664dc541f096"
+    "077fb92ebb7b901736556f87e79fc686a5e090e1dd4249bda0f6b431b35edae1b2239a22"
+    "1a2641bf2e000bfab35f68e504792e6a969971e3400077505542d6b41ee1fc8a76c0a858"
+    "621bcfeb46eebdb560879b29db79ab3b80e5e55367b3c114d4f7fe30d562e1a7ea6842c3"
+    "659459eb6bce34b486e41527e210a1404764be9071dcb7f99d5a33ddbb53f4a97bc91aff"
+    "3c597a6364b0b5f3a755d2b48600591d65c93002069b6f15e9bd7e5f45ae7731682f77ee"
+    "e5845a12d3e411";
+static const char vec_s2c_derived[] =
+    "25f427b1e9cd0bb2ca85afa39fec0bda5b86006277015630a29858eaf61e3686e30b2ef0"
+    "db0623baef461b98fb2139a111bfac0480d73c7980c3477af21e1654a35e79e9dbea2a90"
+    "100ecdce6f91e66986071e601d6db56548d8b11ee1dd1751e9525bbc4eeff34c5f07234e"
+    "e3ef33963f000bfab35f68e504792e6a969971e3400077505542d6b41ee1fc8a76c0a858"
+    "621bcfeb46eebdb560879b29db79ab3b80e5e55367b3c114d4f7a2fb63f9453739d838c3"
+    "94a881d1e5d3fbde3ececd0c40be7cc6f604097afaf8";
+static const char vec_c2s_random[] =
+    "b3b2cd94f18770ccccf51e193412b169cdb243349aac8fa5b24c6b7d0d5d8d8df9872c36"
+    "9db570a27bfffb500a1e5ec4aa0e3ace9abb57338036e51d56a5516caebdee3368b0ccc8"
+    "f7a309b6e3d8dae3e5c517022685e36273f8f2b3ef860fb5bc0ddaad21b29f1f74233ded"
+    "5bbcbe3a21000bfab35f68e504792e6a969971e3400077505542d6b41ee1fc8a76c0a858"
+    "621bcfeb46eebdb560879b29db79ab3b80e5e55367b3c114d4f75a5a5a5a5a5a5a5a5a5a"
+    "5a5a5a5a5a5a5a5a5a5a5a5a5a5a988a2a8ad4f33fdef1813a08917b042a31eb4a5010bc"
+    "0810b796f341c32cf72a3ed65e74f6cb9dca8f3ff3d90f6c2632f04e5b77f2c0d9ca4e85"
+    "800084bce1936a9f9438d1b46236f3a752e32d28b7ca7763c65ea157a65fac";
+static const char vec_s2c_random[] =
+    "4ae6ecfb7f4f2c8bcbf5cbe0405fd31963c16536f66ce212eb8852e4027a4147020435cf"
+    "d982f5d872fdb2037e674dea33ee524f4115ad53003bb96b3e6255297d3991172226a120"
+    "d6b2b5011dbbfcc839c5bd122490a1f936b1f274c9d62056eb34f675287a8ecf4ce96a22"
+    "f23f11dd26000bfab35f68e504792e6a969971e3400077505542d6b41ee1fc8a76c0a858"
+    "621bcfeb46eebdb560879b29db79ab3b80e5e55367b3c114d4f75a5a5a5a5a5a5a5a5a5a"
+    "5a5a5a5a5a5a5a5a5a5a5a5a5a5a8b2c709d5e932c8db67c4fce1748fc35ab077e5fa413"
+    "00a426ae452beb446fb9";
+static const char vec_ca_cert[] =
+    "2eed8972539f15a26cc5c83d342ce1986f82ada1646b1410c03f0cf11a541990c6e68a7f"
+    "f8779531931cacde9d6add807ead2d89581f9e2900b8e71828e173f1d59d03ca110a9427"
+    "a828949f400680a8ab48ed438ceb357e7336930175a937b246ad2cea53ac30d3fd1dd8a9"
+    "a6fc4a4b78005df5ba0dca63e5b7d68c08998edc2ceb0c6a22c939ff25101a4e0de86629"
+    "7b107df163d0017a50f927f8d428f25b55f779745774c6e0c83700";
+static const char vec_sess_hello[] =
+    "0bfab35f68e504792e6a969971e3400077505542d6b41ee1fc8a76c0a858621bcfeb46ee"
+    "bdb560879b29db79ab3b80e5e55367b3c114d4f7b95982b46f9bebc5675733aafe2f92f0"
+    "59660869ec93bcd50ec83d3d714c3ca5cc341c9e0ad4594d281982938cdf2d2b195f4c19"
+    "698a0935002d0b4c5c45983f759d567adc689ddfd531e16e29ef0d3ac941adf2a62965e5"
+    "11f94bd81921415efdfbeb6aedee8029d21704be7d4e7d6a4c004b520196cbaeb39777e1"
+    "6ba5552eb132ed99be7927e9d67b5a3d65e4a0a11abc1b37cbc006b651b83adb0b9ec7fa"
+    "3553e76fd710a457282d00";
+static const char vec_sess_response[] =
+    "0bfab35f68e504792e6a969971e3400077505542d6b41ee1fc8a76c0a858621bcfeb46ee"
+    "bdb560879b29db79ab3b80e5e55367b3c114d4f7a086de619b7ea1563813be8eb8e49880"
+    "a86ad7f7e2a73fadb05072730aeded320dde0bb598d641bd44126bf854e4d4a7dc59cfea"
+    "e20d490000b5bc28f050cd55303fa2713ac97e33494be5c1495dbb216142287bd4bdc0a7"
+    "2c8d8d18c05546cc0156a9f0816c82d49737540929e9abd030002eed8972539f15a26cc5"
+    "c83d342ce1986f82ada1646b1410c03f0cf11a541990c6e68a7ff8779531931cacde9d6a"
+    "dd807ead2d89581f9e2900b8e71828e173f1d59d03ca110a9427a828949f400680a8ab48"
+    "ed438ceb357e7336930175a937b246ad2cea53ac30d3fd1dd8a9a6fc4a4b78005df5ba0d"
+    "ca63e5b7d68c08998edc2ceb0c6a22c939ff25101a4e0de866297b107df163d0017a50f9"
+    "27f8d428f25b55f779745774c6e0c83700";
+static const char vec_sess_key[] =
+    "42c5a478e4b23f83147f5f0f1b30ea5cb6448936d17ce73a8c4a02160e90df94";
+static const char vec_sess_c2s[] =
+    "4978c7560b73f31791da7b3d8efc4f836f96428b02ec5077b228d6dda926f3b8e9675d41"
+    "9c2530e4b33b96deb12b0a26be9963755aa9af3d80b84498a80c8762cae150f2d6d0bd0c"
+    "68854a93a80eab4bc289637373f60dba564b1be65d6df5842618e41a5c983b7fb4828a61"
+    "7c0e01c11c005a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a2b058073dd62"
+    "38fcfea2429d88cdef85d7a6fab9e90e6b6b432f3b9cd1ac3e8a";
+static const char vec_sess_s2c[] =
+    "81afe1309263696339a58c28c83217276a94070b0b1c28e798004d1f04a5811cb633dd62"
+    "e9c2ad35a5769719e0ff23f73b89be6ddd19ac60804599500d9e6f680670e7894a465ecd"
+    "54945935a7b7148cd13be58d84a8bcf5c6d1f68c90cd66c4aaa6985330c5b9eb967ab356"
+    "511184ab30005a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a2b058073dd62"
+    "38fcfea2429d88cdef85d7a6fab9e90e6b6b432f3b9cd1ac3e8a";
+
+static void test_naion448_csm_vectors(CuTest *tc) {
+    static char hex[1025];
+    naion448_csm_client client;
+    naion448_csm_server server;
+    naion448_csm_ca_server ca_server;
+    naion448_csm_ca_client ca_client;
+    naion448_csm_sess_client sess_client;
+    naion448_csm_sess_server sess_server;
+    naion448_keypair ca;
+    uint8_t casig[114];
+    uint8_t pkt[1024], out[1024], msg[16];
+    uint8_t hello[227], m1[341];
+    size_t plen = 0, olen = 0, mlen = 0;
+    int i;
+
+    csm_setup_seeds();
+    naion_set_random_provider(test_random_provider);
+    for (i = 0; i < 16; i++) {
+        msg[i] = (uint8_t) i;
+    }
+
+    /* Layer 3 identities. */
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_server_create(&server, csm_seed_b));
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_client_create(&client, csm_seed_a,
+                                                 server.ed_public_key));
+    tohex(hex, server.ed_public_key, 57);
+    CuAssertStrEquals(tc, vec_server_ed_pk, hex);
+    tohex(hex, client.ed_public_key, 57);
+    CuAssertStrEquals(tc, vec_client_ed_pk, hex);
+
+    /* Derived mode (the default): no nonce field. */
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_client_encrypt(&client, msg, sizeof(msg),
+                                                  pkt, sizeof(pkt), &plen));
+    CuAssertIntEquals(tc, 259, (int) plen);
+    tohex(hex, pkt, plen);
+    CuAssertStrEquals(tc, vec_c2s_derived, hex);
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_server_decrypt(&server, pkt, plen, out,
+                                                  sizeof(out), &olen));
+    CuAssertIntEquals(tc, 16, (int) olen);
+    CuAssertTrue(tc, memcmp(msg, out, 16) == 0);
+
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_server_encrypt(&server, msg, sizeof(msg),
+                                                  pkt, sizeof(pkt), &plen));
+    CuAssertIntEquals(tc, 202, (int) plen);
+    tohex(hex, pkt, plen);
+    CuAssertStrEquals(tc, vec_s2c_derived, hex);
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_client_decrypt(&client, pkt, plen, out,
+                                                  sizeof(out), &olen));
+    CuAssertIntEquals(tc, 16, (int) olen);
+
+    /* Random mode: nonce = 24 x 0x5A. */
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_client_encrypt_ex(&client, msg, sizeof(msg),
+                                                     pkt, sizeof(pkt), &plen,
+                                                     NAION448_CSM_NONCE_RANDOM));
+    CuAssertIntEquals(tc, 283, (int) plen);
+    tohex(hex, pkt, plen);
+    CuAssertStrEquals(tc, vec_c2s_random, hex);
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_server_decrypt_ex(&server, pkt, plen, out,
+                                                     sizeof(out), &olen,
+                                                     NAION448_CSM_NONCE_RANDOM));
+    CuAssertIntEquals(tc, 16, (int) olen);
+
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_server_encrypt_ex(&server, msg, sizeof(msg),
+                                                     pkt, sizeof(pkt), &plen,
+                                                     NAION448_CSM_NONCE_RANDOM));
+    CuAssertIntEquals(tc, 226, (int) plen);
+    tohex(hex, pkt, plen);
+    CuAssertStrEquals(tc, vec_s2c_random, hex);
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_client_decrypt_ex(&client, pkt, plen, out,
+                                                     sizeof(out), &olen,
+                                                     NAION448_CSM_NONCE_RANDOM));
+    CuAssertIntEquals(tc, 16, (int) olen);
+
+    /* Layer 4 CA: certificate and the identical derived packet. */
+    csm_make_ca(tc, &ca, casig);
+    tohex(hex, ca.public_key, 57);
+    CuAssertStrEquals(tc, vec_ca_ed_pk, hex);
+    tohex(hex, casig, 114);
+    CuAssertStrEquals(tc, vec_ca_sig, hex);
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_ca_server_create(&ca_server, csm_seed_b,
+                                                    casig));
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_ca_client_create(&ca_client, csm_seed_a,
+                                                    ca.public_key));
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_ca_handshake_response(&ca_server, m1,
+                                                         sizeof(m1), &mlen));
+    CuAssertIntEquals(tc, 171, (int) mlen);
+    tohex(hex, m1, mlen);
+    CuAssertStrEquals(tc, vec_ca_cert, hex);
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_ca_handshake_verify(&ca_client, m1, mlen));
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_ca_client_encrypt(&ca_client, msg,
+                                                     sizeof(msg), pkt,
+                                                     sizeof(pkt), &plen));
+    CuAssertIntEquals(tc, 259, (int) plen);
+    tohex(hex, pkt, plen);
+    CuAssertStrEquals(tc, vec_c2s_derived, hex);
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_ca_server_decrypt(&ca_server, pkt, plen,
+                                                     out, sizeof(out), &olen));
+    CuAssertIntEquals(tc, 16, (int) olen);
+
+    /* Layer 5 SESSION: hello, response, session key and packets. */
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_sess_server_create(&sess_server, csm_seed_b,
+                                                      casig));
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_sess_client_create(&sess_client, csm_seed_a,
+                                                      ca.public_key));
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_sess_client_hello(&sess_client, hello));
+    tohex(hex, hello, 227);
+    CuAssertStrEquals(tc, vec_sess_hello, hex);
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_sess_server_handshake(&sess_server, hello,
+                                                         m1, sizeof(m1),
+                                                         &mlen));
+    CuAssertIntEquals(tc, 341, (int) mlen);
+    tohex(hex, m1, mlen);
+    CuAssertStrEquals(tc, vec_sess_response, hex);
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_sess_client_finish(&sess_client, m1, mlen));
+    tohex(hex, sess_client.session_aead_key, 32);
+    CuAssertStrEquals(tc, vec_sess_key, hex);
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_sess_client_encrypt(&sess_client, msg,
+                                                       sizeof(msg), pkt,
+                                                       sizeof(pkt), &plen));
+    CuAssertIntEquals(tc, 170, (int) plen);
+    tohex(hex, pkt, plen);
+    CuAssertStrEquals(tc, vec_sess_c2s, hex);
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_sess_server_decrypt(&sess_server, pkt, plen,
+                                                       out, sizeof(out),
+                                                       &olen));
+    CuAssertIntEquals(tc, 16, (int) olen);
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_sess_server_encrypt(&sess_server, msg,
+                                                       sizeof(msg), pkt,
+                                                       sizeof(pkt), &plen));
+    CuAssertIntEquals(tc, 170, (int) plen);
+    tohex(hex, pkt, plen);
+    CuAssertStrEquals(tc, vec_sess_s2c, hex);
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_sess_client_decrypt(&sess_client, pkt, plen,
+                                                       out, sizeof(out),
+                                                       &olen));
+    CuAssertIntEquals(tc, 16, (int) olen);
+
+    naion_set_random_provider(NULL);
+}
+
+/* ------------------------------------------------------------------------- */
 /* Suite                                                                     */
 /* ------------------------------------------------------------------------- */
 
@@ -591,6 +1454,20 @@ CuSuite *TestNaion448Suite(void) {
     SUITE_ADD_TEST(suite, test_naion448_key_conversion);
     SUITE_ADD_TEST(suite, test_naion448_key_conversion_negative);
     SUITE_ADD_TEST(suite, test_naion448_arguments);
+    SUITE_ADD_TEST(suite, test_naion448_csm_create_wipe);
+    SUITE_ADD_TEST(suite, test_naion448_csm_roundtrip);
+    SUITE_ADD_TEST(suite, test_naion448_csm_nonce_modes);
+    SUITE_ADD_TEST(suite, test_naion448_csm_tamper);
+    SUITE_ADD_TEST(suite, test_naion448_csm_sizes_and_budget);
+    SUITE_ADD_TEST(suite, test_naion448_csm_udp_budget);
+    SUITE_ADD_TEST(suite, test_naion448_csm_bad_identity);
+    SUITE_ADD_TEST(suite, test_naion448_csm_state_errors);
+    SUITE_ADD_TEST(suite, test_naion448_csm_ca_flow);
+    SUITE_ADD_TEST(suite, test_naion448_csm_sess_flow);
+    SUITE_ADD_TEST(suite, test_naion448_csm_sess_rejects);
+    SUITE_ADD_TEST(suite, test_naion448_csm_sess_tamper);
+    SUITE_ADD_TEST(suite, test_naion448_csm_coexistence);
+    SUITE_ADD_TEST(suite, test_naion448_csm_vectors);
 
     return suite;
 }

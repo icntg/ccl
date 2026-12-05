@@ -29,9 +29,9 @@ translation units, as in the example above.
 
 The legacy `csm.h`/`csm.c` have been **removed** — their functionality was merged into `naion.h`. Code that used CSM should switch from `csm_*` symbols to `naion_csm_*` and `#include "naion.h"`.
 
-## Four-layer, tailorable architecture
+## Five-layer, tailorable architecture
 
-Naion is organised into four progressively-built layers plus an optional XSalsa20 family. Layers are controlled by macros that must be defined **before** `#include "naion.h"`; all default to ON, and any upper layer implicitly enables everything it depends on.
+Naion is organised into five progressively-built layers plus an optional XSalsa20 family. Layers are controlled by macros that must be defined **before** `#include "naion.h"`; all default to ON, and any upper layer implicitly enables everything it depends on.
 
 ```
 Layer 1 (NAION_LAYER_SYMM)     — XChaCha20 stream + BLAKE2b hash + RNG
@@ -42,6 +42,9 @@ Layer 2 (NAION_LAYER_AEAD)     — XChaCha20-Poly1305 AEAD-IETF + secretbox
 Layer 3 (NAION_LAYER_CSM)      — X25519/KX + asymmetric box + Ed25519 + CSM
     ↓ depends on
 Layer 4 (NAION_LAYER_CSM_CA)   — CSM + CA-certificate handshake
+    ↓ depends on
+Layer 5 (NAION_LAYER_CSM_SESSION) — CSM with ephemeral-ephemeral session DH
+                                     (full forward secrecy per session)
 ```
 
 Independent of the layers:
@@ -55,11 +58,12 @@ Build matrix (each compiles standalone):
 
 | Config | Flags |
 |---|---|
-| Layer 1 only | `-DNAION_LAYER_AEAD=0 -DNAION_LAYER_CSM=0 -DNAION_LAYER_CSM_CA=0` |
-| Layer 1+2 | `-DNAION_LAYER_CSM=0 -DNAION_LAYER_CSM_CA=0` |
-| Layer 1-3 | `-DNAION_LAYER_CSM_CA=0` |
-| Layer 1-4 (default) | *(none)* |
-| Layer 1-4 + XSalsa20 | `-DNAION_XSALSA20=1` |
+| Layer 1 only | `-DNAION_LAYER_AEAD=0 -DNAION_LAYER_CSM=0 -DNAION_LAYER_CSM_CA=0 -DNAION_LAYER_CSM_SESSION=0` |
+| Layer 1+2 | `-DNAION_LAYER_CSM=0 -DNAION_LAYER_CSM_CA=0 -DNAION_LAYER_CSM_SESSION=0` |
+| Layer 1-3 | `-DNAION_LAYER_CSM_CA=0 -DNAION_LAYER_CSM_SESSION=0` |
+| Layer 1-4 | `-DNAION_LAYER_CSM_SESSION=0` |
+| Layer 1-5 (default) | *(none)* |
+| Layer 1-5 + XSalsa20 | `-DNAION_XSALSA20=1` |
 
 **XSalsa20 default change:** XSalsa20/Salsa20 is no longer compiled by default (`NAION_XSALSA20=0`). The generic `naion_box_*` dispatch family then delegates directly to the XChaCha20 variants with no runtime overhead, and `gUseXChaCha20` collapses to a compile-time constant 1. Request XSalsa20 explicitly with `-DNAION_XSALSA20=1` when interop with the XSalsa20 wire format is required.
 
@@ -78,7 +82,12 @@ Build matrix (each compiles standalone):
 | Ed25519 | `naion_sign_ed25519_*` | L3 |
 | CSM | `naion_csm_*` | L3 |
 | CSM-CA | `naion_csm_ca_*` | L4 |
+| CSM-SESSION | `naion_csm_sess_*` | L5 |
 | XSalsa20 (optional) | `naion_secretbox_xsalsa20poly1305_*`, `naion_box_curve25519xsalsa20poly1305_*` | NAION_XSALSA20 |
+
+naion448 (`naion448.h`) is the curve448 variant of naion: Ed448/X448/SHAKE256 primitives plus the same CSM/CA/SESSION layers (`naion448_csm_*`, `naion448_csm_ca_*`, `naion448_csm_sess_*`).
+
+**Shared CSM engine:** the CSM/CA/SESSION implementations are **not** duplicated. They live in `csm_core.h`, a prefix-macro engine that both `naion.h` (curve25519) and `naion448.h` (curve448) instantiate with their own primitives and KDF labels. A protocol-level change belongs in `csm_core.h`, so both variants get it at the same time; see PROTOCOL.md → "curve448 变体" for the variant's sizes, KDFs and test vectors.
 
 **Key note on the box split:** the `*_easy_afternm` / `*_open_easy_afternm` entry points are pure symmetric AEAD (precomputed key + nonce, no Curve25519). secretbox delegates to them, so they live at Layer 2. The asymmetric box wrappers (`keypair`, `beforenm`, `easy`, `seal`) add X25519 key agreement and live at Layer 3.
 
@@ -126,6 +135,18 @@ When the client cannot be preloaded with the server's public key, it carries onl
 
 API prefix: `naion_csm_ca_*`.
 
+## CSM-SESSION — ephemeral session handshake (Layer 5)
+
+`naion_csm_sess_*` upgrades the CA handshake with ephemeral-ephemeral X25519: the client sends a hello that carries its identity key, an ephemeral X25519 key and a signature; the server responds with its CA-signed certificate plus its own ephemeral key and signature; both sides then derive a fixed `session_aead_key` from the ephemeral shared secret (key-confirmed, full forward secrecy per session). Session packets carry only `nonce(24) | mac(16) | ciphertext` — 104 bytes overhead, no signatures. SESSION always uses random nonces; the nonce mode does not apply.
+
+API prefix: `naion_csm_sess_*`. Sizes: client hello 128 bytes, server response 192 bytes, max session payload 920 bytes.
+
+## naion448 — the curve448 variant
+
+`naion448.h` is a standalone single-header library in the same STB style (`NAION448_IMPLEMENTATION` in exactly one translation unit). It provides Ed448 signing (RFC 8032, no context), X448 key agreement (RFC 7748), SHAKE256 (FIPS 202) and the Ed448↔X448 key conversions, then feeds them into the shared `csm_core.h` engine to provide `naion448_csm_*`, `naion448_csm_ca_*` and `naion448_csm_sess_*` with identical semantics but different sizes (packet overhead 186/210 bytes, CA certificate 171 bytes, session handshake 227/341 bytes). See PROTOCOL.md → "curve448 变体". The curve448 KDFs use SHAKE256 instead of HChaCha20 because X448 shared secrets are 56 bytes.
+
+The Go and Python implementations do not cover naion448 yet. Until they are synchronized, naion448 cannot be used on nodes that must interoperate with them.
+
 ### Implementation Internals
 
 All cryptographic primitives in naion.h are **portable C** (no assembly, no SIMD intrinsics):
@@ -138,6 +159,8 @@ All cryptographic primitives in naion.h are **portable C** (no assembly, no SIMD
 - **Poly1305**: Standard implementation, combined with ChaCha20 for AEAD
 
 Internal helpers use `_naion_` / `naion_csm_internal_` prefixes and are `static` — they do not leak into the linkable symbol table.
+
+`naion448.h` ports its private-key operations from **libdecaf** (Cryptography Research, MIT licence) with 32-bit limbs (`ARCH_WORD_BITS = 32`): the p448 field (Karatsuba over 16×28-bit limbs), the group-order scalar arithmetic (Montgomery form), the twisted-Edwards point operations, the precomputed comb/wNAF base tables, the 4-isogeny to Curve448 and the Montgomery ladder. The port keeps the upstream constant-time structure (branch-free selects, constant-index table lookups); it removes the general decaf/Elligator/hash-to-curve interfaces that CSM does not need. Internal helpers use the `n448_` prefix.
 
 ## Cross-Language Consistency
 
@@ -158,7 +181,7 @@ All three must maintain identical packet layout, nonce mode semantics and nonce 
 
 ## Key Design Decisions
 
-1. **Four trimmable layers.** Upper layers force their prerequisites on; the library can be built at any layer boundary, defaulting to all four.
+1. **Five trimmable layers.** Upper layers force their prerequisites on; the library can be built at any layer boundary, defaulting to all five.
 2. **XSalsa20 off by default.** `NAION_XSALSA20` defaults to 0; the generic `naion_box_*` dispatch then compiles to direct XChaCha20 delegation. Enable XSalsa20 only for libsodium XSalsa20 wire-format interop.
 3. **Unified cleanup in CSM.** CSM's heap-using functions follow a single `__ERROR__`/`__FREE__` `goto` pattern so every exit path zeroes secrets then frees.
 4. **Deterministic Ed25519.** No random nonces in signing — seed-derived keys produce deterministic signatures (compatible with RFC 8032 deterministic mode).

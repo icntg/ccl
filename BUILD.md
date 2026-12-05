@@ -1,7 +1,8 @@
 # ccl 构建与测试
 
 ccl 分两层。`c/` 是 C 层，编成静态库 `ccl_c`。C 层的库都是头文件（`crypto.h`、`codec.h`、`sha256.h`、
-`hmac.h`、`rc4.h`、`buffer.h`、`naion/naion.h`，以及第三方的 `vendor/cjson.h` 和 `vendor/log.h`），`ccl.c`
+`hmac.h`、`rc4.h`、`buffer.h`、`naion/naion.h`、`naion/naion448.h`（curve448 变体），以及第三方的
+`vendor/cjson.h` 和 `vendor/log.h`），`ccl.c`
 是唯一的源文件，它定义这些头文件的实现。`cpp/` 是 C++ 层：header-only 的公共库（Result API）加上它的
 测试。头文件用 `c/xxx.h` 引用 C 头文件，仓库根目录在头文件搜索路径里，目标链接 `ccl_c`。
 
@@ -44,7 +45,7 @@ ctest --test-dir build --output-on-failure
 | 路径 | 内容 |
 |---|---|
 | `c/` | C 层：各个头文件和入口 `ccl.c`。这一层可以单独构建 |
-| `c/naion/` | `naion.h`、`PROTOCOL.md` 和 C 测试 |
+| `c/naion/` | `naion.h`、`naion448.h`、共享的 CSM 引擎 `csm_core.h`、`PROTOCOL.md` 和 C 测试 |
 | `cpp/` | C++ 层：`base.hpp`、`strings.hpp`、`crypto.hpp`、`net.hpp`、`plugins.hpp` 等，`win32/`、`posix/`、`utility/` |
 | `cpp/naion/` | naion、base64、cert、der、pem 的 C++ 头文件 |
 
@@ -195,4 +196,5 @@ PATH="/c/home/dev/mingw64/bin:$PATH" ./build_gcc_w32/cpp/cpl_test.exe
 | `test/test_win32_utility.cpp` | 进程/路径/会话、管理员/服务探测、机器标识、SID、RunOnlyOnce、递归建目录 | 仅 Windows |
 
 | `c/test/test_crypto.c`, `c/test/test_codec.c` | 数据块加解密的往返与篡改、base64 的三种形式、hex、长度编码的已知向量 | 全平台 |
+| `c/test/test_naion448.c` | naion448：SHAKE256 已知向量、Ed448/X448 的 RFC 向量与边界拒绝、密钥转换、与上游 libdecaf 的一致性抽样、CSM/CA/SESSION 往返、篡改、共存互斥、确定性测试向量 | 全平台 |
 | `c/naion/test/test.c` | naion 自带的测试程序 | 全平台 |

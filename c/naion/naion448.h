@@ -92,6 +92,358 @@ int32_t naion448_x448(uint8_t shared[naion448_x448_PUBLICKEYBYTES],
 int32_t naion448_shake256(uint8_t *out, size_t outlen,
                           const uint8_t *in, size_t inlen);
 
+
+/* ========================================================================= */
+/* CSM - the shared protocol engines instantiated with the curve448         */
+/* provider (identical wire logic to naion's CSM, see PROTOCOL.md)          */
+/* ========================================================================= */
+
+enum {
+    NAION448_CSM_OK = 0,
+    NAION448_CSM_ERR_INVALID_ARGUMENT = -1,
+    NAION448_CSM_ERR_BUFFER_TOO_SMALL = -2,
+    NAION448_CSM_ERR_CRYPTO = -3,
+    NAION448_CSM_ERR_VERIFY_FAILED = -4,
+    NAION448_CSM_ERR_STATE = -5,
+    NAION448_CSM_ERR_RANDOM_PROVIDER = -6,
+    NAION448_CSM_ERR_NO_DATA = -7
+};
+
+#define NAION448_CSM_CLIENT_PK_BYTES naion448_sign_PUBLICKEYBYTES
+#define NAION448_CSM_MAX_UDP_DATAGRAM_BYTES 1024U
+
+/* nonce_mode has the same meaning as in naion_csm_*_ex(). */
+#define NAION448_CSM_NONCE_DERIVED 0
+#define NAION448_CSM_NONCE_RANDOM  1
+
+#define NAION448_CSM_NONCE_FIELD_BYTES(mode) \
+    (((mode) != 0) ? (naion_aead_xchacha20poly1305_ietf_NPUBBYTES) : 0U)
+#define NAION448_CSM_PACKET_OVERHEAD_EX(mode) \
+    (naion448_sign_BYTES + naion448_x448_PUBLICKEYBYTES + \
+     NAION448_CSM_NONCE_FIELD_BYTES(mode) + naion_aead_xchacha20poly1305_ietf_ABYTES)
+#define NAION448_CSM_MAX_CLIENT_PAYLOAD_BYTES_EX(mode) \
+    (NAION448_CSM_MAX_UDP_DATAGRAM_BYTES - NAION448_CSM_PACKET_OVERHEAD_EX(mode) - \
+     NAION448_CSM_CLIENT_PK_BYTES)
+#define NAION448_CSM_MAX_SERVER_PAYLOAD_BYTES_EX(mode) \
+    (NAION448_CSM_MAX_UDP_DATAGRAM_BYTES - NAION448_CSM_PACKET_OVERHEAD_EX(mode))
+
+#define NAION448_CSM_PACKET_OVERHEAD \
+    NAION448_CSM_PACKET_OVERHEAD_EX(NAION448_CSM_NONCE_RANDOM)
+#define NAION448_CSM_MAX_CLIENT_PAYLOAD_BYTES \
+    NAION448_CSM_MAX_CLIENT_PAYLOAD_BYTES_EX(NAION448_CSM_NONCE_RANDOM)
+#define NAION448_CSM_MAX_SERVER_PAYLOAD_BYTES \
+    NAION448_CSM_MAX_SERVER_PAYLOAD_BYTES_EX(NAION448_CSM_NONCE_RANDOM)
+#define NAION448_CSM_COMPACT_PACKET_OVERHEAD \
+    NAION448_CSM_PACKET_OVERHEAD_EX(NAION448_CSM_NONCE_DERIVED)
+#define NAION448_CSM_COMPACT_MAX_CLIENT_PAYLOAD_BYTES \
+    NAION448_CSM_MAX_CLIENT_PAYLOAD_BYTES_EX(NAION448_CSM_NONCE_DERIVED)
+#define NAION448_CSM_COMPACT_MAX_SERVER_PAYLOAD_BYTES \
+    NAION448_CSM_MAX_SERVER_PAYLOAD_BYTES_EX(NAION448_CSM_NONCE_DERIVED)
+
+typedef struct naion448_csm_client {
+    uint8_t ed_seed[naion448_SEEDBYTES];
+    uint8_t ed_secret_key[naion448_sign_SECRETKEYBYTES];
+    uint8_t ed_public_key[naion448_sign_PUBLICKEYBYTES];
+    uint8_t server_ed_public_key[naion448_sign_PUBLICKEYBYTES];
+} naion448_csm_client;
+
+typedef struct naion448_csm_server {
+    uint8_t ed_seed[naion448_SEEDBYTES];
+    uint8_t ed_secret_key[naion448_sign_SECRETKEYBYTES];
+    uint8_t ed_public_key[naion448_sign_PUBLICKEYBYTES];
+    uint8_t client_ed_public_key[naion448_sign_PUBLICKEYBYTES];
+    int client_public_key_initialized;
+} naion448_csm_server;
+
+int naion448_csm_init(void);
+void naion448_csm_client_wipe(naion448_csm_client *client);
+void naion448_csm_server_wipe(naion448_csm_server *server);
+
+int naion448_csm_client_create(
+    naion448_csm_client *client,
+    const uint8_t ed_seed_client[naion448_SEEDBYTES],
+    const uint8_t ed_public_key_server[naion448_sign_PUBLICKEYBYTES]
+);
+
+int naion448_csm_server_create(
+    naion448_csm_server *server,
+    const uint8_t ed_seed_server[naion448_SEEDBYTES]
+);
+
+size_t naion448_csm_client_encrypt_size(size_t plaintext_len);
+size_t naion448_csm_client_encrypt_size_ex(size_t plaintext_len, int nonce_mode);
+size_t naion448_csm_client_decrypt_max_plaintext_size(size_t packet_len);
+size_t naion448_csm_client_decrypt_max_plaintext_size_ex(size_t packet_len, int nonce_mode);
+size_t naion448_csm_server_encrypt_size(size_t plaintext_len);
+size_t naion448_csm_server_encrypt_size_ex(size_t plaintext_len, int nonce_mode);
+size_t naion448_csm_server_decrypt_max_plaintext_size(size_t packet_len);
+size_t naion448_csm_server_decrypt_max_plaintext_size_ex(size_t packet_len, int nonce_mode);
+
+int naion448_csm_client_encrypt(
+    const naion448_csm_client *client,
+    const uint8_t *plaintext,
+    size_t plaintext_len,
+    uint8_t *out_packet,
+    size_t out_packet_cap,
+    size_t *out_packet_len
+);
+int naion448_csm_client_encrypt_ex(
+    const naion448_csm_client *client,
+    const uint8_t *plaintext,
+    size_t plaintext_len,
+    uint8_t *out_packet,
+    size_t out_packet_cap,
+    size_t *out_packet_len,
+    int nonce_mode
+);
+
+int naion448_csm_client_decrypt(
+    const naion448_csm_client *client,
+    const uint8_t *packet,
+    size_t packet_len,
+    uint8_t *out_plaintext,
+    size_t out_plaintext_cap,
+    size_t *out_plaintext_len
+);
+int naion448_csm_client_decrypt_ex(
+    const naion448_csm_client *client,
+    const uint8_t *packet,
+    size_t packet_len,
+    uint8_t *out_plaintext,
+    size_t out_plaintext_cap,
+    size_t *out_plaintext_len,
+    int nonce_mode
+);
+
+int naion448_csm_server_decrypt(
+    naion448_csm_server *server,
+    const uint8_t *packet,
+    size_t packet_len,
+    uint8_t *out_plaintext,
+    size_t out_plaintext_cap,
+    size_t *out_plaintext_len
+);
+int naion448_csm_server_decrypt_ex(
+    naion448_csm_server *server,
+    const uint8_t *packet,
+    size_t packet_len,
+    uint8_t *out_plaintext,
+    size_t out_plaintext_cap,
+    size_t *out_plaintext_len,
+    int nonce_mode
+);
+
+int naion448_csm_server_encrypt(
+    const naion448_csm_server *server,
+    const uint8_t *plaintext,
+    size_t plaintext_len,
+    uint8_t *out_packet,
+    size_t out_packet_cap,
+    size_t *out_packet_len
+);
+int naion448_csm_server_encrypt_ex(
+    const naion448_csm_server *server,
+    const uint8_t *plaintext,
+    size_t plaintext_len,
+    uint8_t *out_packet,
+    size_t out_packet_cap,
+    size_t *out_packet_len,
+    int nonce_mode
+);
+
+/* ----- CSM-CA: one-step CA certificate handshake ----- */
+
+#define NAION448_CSM_CA_CERT_BYTES \
+    (naion448_sign_PUBLICKEYBYTES + naion448_sign_BYTES)
+
+typedef struct naion448_csm_ca_client {
+    uint8_t ed_seed[naion448_SEEDBYTES];
+    uint8_t ed_secret_key[naion448_sign_SECRETKEYBYTES];
+    uint8_t ed_public_key[naion448_sign_PUBLICKEYBYTES];
+    uint8_t ca_ed_public_key[naion448_sign_PUBLICKEYBYTES];   /* built-in CA public key */
+    uint8_t server_ed_public_key[naion448_sign_PUBLICKEYBYTES]; /* learnt from handshake */
+    int server_key_verified;
+} naion448_csm_ca_client;
+
+typedef struct naion448_csm_ca_server {
+    uint8_t ed_seed[naion448_SEEDBYTES];
+    uint8_t ed_secret_key[naion448_sign_SECRETKEYBYTES];
+    uint8_t ed_public_key[naion448_sign_PUBLICKEYBYTES];
+    uint8_t ca_signature[naion448_sign_BYTES];                 /* precomputed: CA-sign(server_ed_pk) */
+    uint8_t client_ed_public_key[naion448_sign_PUBLICKEYBYTES]; /* learnt from first CSM packet */
+    int client_key_verified;
+} naion448_csm_ca_server;
+
+int naion448_csm_ca_client_create(naion448_csm_ca_client *client,
+                                  const uint8_t ed_seed[naion448_SEEDBYTES],
+                                  const uint8_t ca_ed_pk[naion448_sign_PUBLICKEYBYTES]);
+int naion448_csm_ca_server_create(naion448_csm_ca_server *server,
+                                  const uint8_t ed_seed[naion448_SEEDBYTES],
+                                  const uint8_t ca_signature[naion448_sign_BYTES]);
+
+size_t naion448_csm_ca_handshake_response_size(void);
+int naion448_csm_ca_handshake_response(const naion448_csm_ca_server *server,
+                                       uint8_t out_m1[NAION448_CSM_CA_CERT_BYTES],
+                                       size_t out_cap, size_t *out_len);
+int naion448_csm_ca_handshake_verify(naion448_csm_ca_client *client,
+                                     const uint8_t *m1, size_t m1_len);
+
+size_t naion448_csm_ca_client_encrypt_size(size_t plaintext_len);
+size_t naion448_csm_ca_client_encrypt_size_ex(size_t plaintext_len, int nonce_mode);
+size_t naion448_csm_ca_client_decrypt_max_plaintext_size(size_t packet_len);
+size_t naion448_csm_ca_client_decrypt_max_plaintext_size_ex(size_t packet_len, int nonce_mode);
+size_t naion448_csm_ca_server_encrypt_size(size_t plaintext_len);
+size_t naion448_csm_ca_server_encrypt_size_ex(size_t plaintext_len, int nonce_mode);
+size_t naion448_csm_ca_server_decrypt_max_plaintext_size(size_t packet_len);
+size_t naion448_csm_ca_server_decrypt_max_plaintext_size_ex(size_t packet_len, int nonce_mode);
+
+int naion448_csm_ca_client_encrypt(naion448_csm_ca_client *client,
+                                   const uint8_t *plaintext, size_t plaintext_len,
+                                   uint8_t *out, size_t out_cap, size_t *out_len);
+int naion448_csm_ca_client_encrypt_ex(naion448_csm_ca_client *client,
+                                      const uint8_t *plaintext, size_t plaintext_len,
+                                      uint8_t *out, size_t out_cap, size_t *out_len,
+                                      int nonce_mode);
+int naion448_csm_ca_client_decrypt(const naion448_csm_ca_client *client,
+                                   const uint8_t *packet, size_t packet_len,
+                                   uint8_t *out, size_t out_cap, size_t *out_len);
+int naion448_csm_ca_client_decrypt_ex(const naion448_csm_ca_client *client,
+                                      const uint8_t *packet, size_t packet_len,
+                                      uint8_t *out, size_t out_cap, size_t *out_len,
+                                      int nonce_mode);
+int naion448_csm_ca_server_encrypt(const naion448_csm_ca_server *server,
+                                   const uint8_t *plaintext, size_t plaintext_len,
+                                   uint8_t *out, size_t out_cap, size_t *out_len);
+int naion448_csm_ca_server_encrypt_ex(const naion448_csm_ca_server *server,
+                                      const uint8_t *plaintext, size_t plaintext_len,
+                                      uint8_t *out, size_t out_cap, size_t *out_len,
+                                      int nonce_mode);
+int naion448_csm_ca_server_decrypt(naion448_csm_ca_server *server,
+                                   const uint8_t *packet, size_t packet_len,
+                                   uint8_t *out, size_t out_cap, size_t *out_len);
+int naion448_csm_ca_server_decrypt_ex(naion448_csm_ca_server *server,
+                                      const uint8_t *packet, size_t packet_len,
+                                      uint8_t *out, size_t out_cap, size_t *out_len,
+                                      int nonce_mode);
+void naion448_csm_ca_client_wipe(naion448_csm_ca_client *client);
+void naion448_csm_ca_server_wipe(naion448_csm_ca_server *server);
+
+/* ----- CSM-SESSION: ephemeral-ephemeral session DH (PFS) ----- */
+
+#define NAION448_CSM_SESS_CLIENT_HELLO_BYTES    227U  /* xpk(56) || ed_pk(57) || sig(114) */
+#define NAION448_CSM_SESS_SERVER_RESPONSE_BYTES 341U  /* sxpk(56) || sig(114) || sed_pk(57) || ca_sig(114) */
+
+#define NAION448_CSM_SESS_SESSION_XSK_BYTES     naion448_x448_SECRETKEYBYTES
+#define NAION448_CSM_SESS_SESSION_XPK_BYTES     naion448_x448_PUBLICKEYBYTES
+#define NAION448_CSM_SESS_SESSION_SHARED_BYTES  naion448_x448_PUBLICKEYBYTES
+#define NAION448_CSM_SESS_SESSION_AEAD_KEY_BYTES naion_aead_xchacha20poly1305_ietf_KEYBYTES
+
+/* per-packet overhead = sig(114) + nonce(24) + mac(16) = 154 */
+#define NAION448_CSM_SESS_PACKET_OVERHEAD \
+    (naion448_sign_BYTES + naion_aead_xchacha20poly1305_ietf_NPUBBYTES + \
+     naion_aead_xchacha20poly1305_ietf_ABYTES)
+
+#define NAION448_CSM_SESS_MAX_UDP_DATAGRAM_BYTES   1024U
+#define NAION448_CSM_SESS_MAX_CLIENT_PAYLOAD_BYTES \
+    (NAION448_CSM_SESS_MAX_UDP_DATAGRAM_BYTES - NAION448_CSM_SESS_PACKET_OVERHEAD)
+#define NAION448_CSM_SESS_MAX_SERVER_PAYLOAD_BYTES \
+    (NAION448_CSM_SESS_MAX_UDP_DATAGRAM_BYTES - NAION448_CSM_SESS_PACKET_OVERHEAD)
+
+typedef struct naion448_csm_sess_client {
+    /* identity keys (Ed448) */
+    uint8_t ed_seed[naion448_SEEDBYTES];
+    uint8_t ed_secret_key[naion448_sign_SECRETKEYBYTES];
+    uint8_t ed_public_key[naion448_sign_PUBLICKEYBYTES];
+
+    /* CA trust anchor */
+    uint8_t ca_ed_public_key[naion448_sign_PUBLICKEYBYTES];
+
+    /* server identity learnt from the handshake */
+    uint8_t server_ed_public_key[naion448_sign_PUBLICKEYBYTES];
+
+    /* ephemeral session X448 key pair + derived AEAD key */
+    uint8_t client_session_xsk[NAION448_CSM_SESS_SESSION_XSK_BYTES];
+    uint8_t client_session_xpk[NAION448_CSM_SESS_SESSION_XPK_BYTES];
+    uint8_t server_session_xpk[NAION448_CSM_SESS_SESSION_XPK_BYTES];
+    uint8_t session_aead_key[NAION448_CSM_SESS_SESSION_AEAD_KEY_BYTES];
+
+    int handshake_complete;  /* 0 = not finished, 1 = ready for traffic */
+} naion448_csm_sess_client;
+
+typedef struct naion448_csm_sess_server {
+    /* identity keys (Ed448) */
+    uint8_t ed_seed[naion448_SEEDBYTES];
+    uint8_t ed_secret_key[naion448_sign_SECRETKEYBYTES];
+    uint8_t ed_public_key[naion448_sign_PUBLICKEYBYTES];
+
+    /* precomputed CA signature over ed_public_key */
+    uint8_t ca_signature[naion448_sign_BYTES];
+
+    /* ephemeral session X448 key pair + derived AEAD key */
+    uint8_t server_session_xsk[NAION448_CSM_SESS_SESSION_XSK_BYTES];
+    uint8_t server_session_xpk[NAION448_CSM_SESS_SESSION_XPK_BYTES];
+    uint8_t client_session_xpk[NAION448_CSM_SESS_SESSION_XPK_BYTES];
+    uint8_t session_aead_key[NAION448_CSM_SESS_SESSION_AEAD_KEY_BYTES];
+
+    /* client identity, verified during the handshake */
+    uint8_t client_ed_public_key[naion448_sign_PUBLICKEYBYTES];
+
+    int handshake_complete;
+} naion448_csm_sess_server;
+
+int naion448_csm_sess_client_create(
+    naion448_csm_sess_client *client,
+    const uint8_t ed_seed[naion448_SEEDBYTES],
+    const uint8_t ca_ed_pk[naion448_sign_PUBLICKEYBYTES]);
+
+int naion448_csm_sess_server_create(
+    naion448_csm_sess_server *server,
+    const uint8_t ed_seed[naion448_SEEDBYTES],
+    const uint8_t ca_signature[naion448_sign_BYTES]);
+
+void naion448_csm_sess_client_wipe(naion448_csm_sess_client *client);
+void naion448_csm_sess_server_wipe(naion448_csm_sess_server *server);
+
+int naion448_csm_sess_client_hello(
+    naion448_csm_sess_client *client,
+    uint8_t out_client_hello[NAION448_CSM_SESS_CLIENT_HELLO_BYTES]);
+
+int naion448_csm_sess_server_handshake(
+    naion448_csm_sess_server *server,
+    const uint8_t client_hello[NAION448_CSM_SESS_CLIENT_HELLO_BYTES],
+    uint8_t out_m1[NAION448_CSM_SESS_SERVER_RESPONSE_BYTES],
+    size_t out_cap, size_t *out_len);
+
+int naion448_csm_sess_client_finish(
+    naion448_csm_sess_client *client,
+    const uint8_t *m1, size_t m1_len);
+
+size_t naion448_csm_sess_client_encrypt_size(size_t plaintext_len);
+size_t naion448_csm_sess_client_decrypt_max_plaintext_size(size_t packet_len);
+size_t naion448_csm_sess_server_encrypt_size(size_t plaintext_len);
+size_t naion448_csm_sess_server_decrypt_max_plaintext_size(size_t packet_len);
+
+int naion448_csm_sess_client_encrypt(
+    naion448_csm_sess_client *client,
+    const uint8_t *plaintext, size_t plaintext_len,
+    uint8_t *out, size_t out_cap, size_t *out_len);
+
+int naion448_csm_sess_client_decrypt(
+    const naion448_csm_sess_client *client,
+    const uint8_t *packet, size_t packet_len,
+    uint8_t *out, size_t out_cap, size_t *out_len);
+
+int naion448_csm_sess_server_encrypt(
+    const naion448_csm_sess_server *server,
+    const uint8_t *plaintext, size_t plaintext_len,
+    uint8_t *out, size_t out_cap, size_t *out_len);
+
+int naion448_csm_sess_server_decrypt(
+    naion448_csm_sess_server *server,
+    const uint8_t *packet, size_t packet_len,
+    uint8_t *out, size_t out_cap, size_t *out_len);
+
+
 #ifdef __cplusplus
 }
 #endif
@@ -2162,7 +2514,144 @@ const n448_gf_s n448_precomputed_wnaf_as_fe[96] = {
   N448_FIELD_LITERAL(0x008a9a93be1f99d6,0x0079fa627cc699c8,0x00b0cfb134ba84c8,0x001c4b778249419a,0x00df4ab3d9c44f40,0x009f596e6c1a9e3c,0x001979c0df237316,0x00501e953a919b87)
 };
 
+
+/* ========================================================================= */
+/* CSM provider: curve448 primitives feeding the shared engine (csm_core.h) */
+/* ========================================================================= */
+
+/* seed -> Ed448 key pair; the secret key is SHAKE256(seed)[0..57). */
+static int naion448_csm_prov_seed_keypair(
+    uint8_t pk[naion448_sign_PUBLICKEYBYTES],
+    uint8_t sk[naion448_sign_SECRETKEYBYTES],
+    const uint8_t seed[naion448_SEEDBYTES]) {
+    naion448_keypair kp;
+    if (naion448_sign_keypair(&kp, seed) != NAION448_OK) {
+        return 1;
+    }
+    memcpy(pk, kp.public_key, naion448_sign_PUBLICKEYBYTES);
+    memcpy(sk, kp.secret_key, naion448_sign_SECRETKEYBYTES);
+    naion_memzero(&kp, sizeof(kp));
+    return 0;
+}
+
+/* The public key is re-derived inside sign_internal, so a wrong pairing of
+ * sk and pk cannot happen. */
+static int naion448_csm_prov_sign_detached(
+    uint8_t sig[naion448_sign_BYTES],
+    const uint8_t *msg, size_t len,
+    const uint8_t sk[naion448_sign_SECRETKEYBYTES]) {
+    uint8_t pk[naion448_sign_PUBLICKEYBYTES];
+    n448_ed448_derive_public_key(pk, sk);
+    n448_ed448_sign_internal(sig, sk, pk, msg, len);
+    naion_memzero(pk, sizeof(pk));
+    return 0;
+}
+
+static int naion448_csm_prov_verify_detached(
+    const uint8_t sig[naion448_sign_BYTES],
+    const uint8_t *msg, size_t len,
+    const uint8_t pk[naion448_sign_PUBLICKEYBYTES]) {
+    return (n448_ed448_verify(sig, pk, msg, len)) ? 0 : 1;
+}
+
+/* Validates the Ed448 point before the rational map to X448. */
+static int naion448_csm_prov_pk_to_x(
+    uint8_t xpk[naion448_x448_PUBLICKEYBYTES],
+    const uint8_t pk[naion448_sign_PUBLICKEYBYTES]) {
+    return (naion448_sign_pk_to_x448(xpk, pk) == NAION448_OK) ? 0 : 1;
+}
+
+/* X448 sk = SHAKE256(Ed448 sk)[0..56). */
+static int naion448_csm_prov_sk_to_x(
+    uint8_t xsk[naion448_x448_SECRETKEYBYTES],
+    const uint8_t sk[naion448_sign_SECRETKEYBYTES]) {
+    return (naion448_sign_sk_to_x448(xsk, sk) == NAION448_OK) ? 0 : 1;
+}
+
+static int naion448_csm_prov_x_keypair(
+    uint8_t xpk[naion448_x448_PUBLICKEYBYTES],
+    uint8_t xsk[naion448_x448_SECRETKEYBYTES]) {
+    return (naion448_x448_keypair(xpk, xsk) == NAION448_OK) ? 0 : 1;
+}
+
+/* X448 with the all-zero check; a low-order peer key is an error. */
+static int naion448_csm_prov_x_shared(
+    uint8_t shared[naion448_x448_PUBLICKEYBYTES],
+    const uint8_t xsk[naion448_x448_SECRETKEYBYTES],
+    const uint8_t xpk[naion448_x448_PUBLICKEYBYTES]) {
+    return (naion448_x448(shared, xsk, xpk) == NAION448_OK) ? 0 : 1;
+}
+
+/* Per-packet KDF (PROTOCOL.md, curve448 variant):
+ *   out[56] = SHAKE256("naion448.csm.kdf" || shared[56] || xpk[56])
+ *   ekey = out[0..32), nonce = out[32..56) */
+static int naion448_csm_prov_packet_kdf(
+    uint8_t ekey[naion_aead_xchacha20poly1305_ietf_KEYBYTES],
+    uint8_t nonce[naion_aead_xchacha20poly1305_ietf_NPUBBYTES],
+    const uint8_t shared[naion448_x448_PUBLICKEYBYTES],
+    const uint8_t xpk[naion448_x448_PUBLICKEYBYTES]) {
+    static const uint8_t label[] = { 'n', 'a', 'i', 'o', 'n', '4', '4', '8',
+                                     '.', 'c', 's', 'm', '.', 'k', 'd', 'f' };
+    uint8_t block[sizeof(label) + 56U + 56U];
+    uint8_t out[56];
+    memcpy(block, label, sizeof(label));
+    memcpy(block + sizeof(label), shared, 56);
+    memcpy(block + sizeof(label) + 56U, xpk, 56);
+    n448_shake256_hash(out, sizeof(out), block, sizeof(block));
+    memcpy(ekey, out, naion_aead_xchacha20poly1305_ietf_KEYBYTES);
+    memcpy(nonce, out + naion_aead_xchacha20poly1305_ietf_KEYBYTES,
+           naion_aead_xchacha20poly1305_ietf_NPUBBYTES);
+    naion_memzero(out, sizeof(out));
+    naion_memzero(block, sizeof(block));
+    return 0;
+}
+
+/* Session KDF (PROTOCOL.md, curve448 variant):
+ *   aead_key[32] = SHAKE256("naion448.csm.sess.kdf" || shared[56] ||
+ *                           client_xpk[56] || server_xpk[56])[0..32) */
+static int naion448_csm_prov_session_kdf(
+    uint8_t key[naion_aead_xchacha20poly1305_ietf_KEYBYTES],
+    const uint8_t shared[naion448_x448_PUBLICKEYBYTES],
+    const uint8_t client_xpk[naion448_x448_PUBLICKEYBYTES],
+    const uint8_t server_xpk[naion448_x448_PUBLICKEYBYTES]) {
+    static const uint8_t label[] = { 'n', 'a', 'i', 'o', 'n', '4', '4', '8',
+                                     '.', 'c', 's', 'm', '.', 's', 'e', 's',
+                                     's', '.', 'k', 'd', 'f' };
+    uint8_t block[sizeof(label) + 56U + 56U + 56U];
+    memcpy(block, label, sizeof(label));
+    memcpy(block + sizeof(label), shared, 56);
+    memcpy(block + sizeof(label) + 56U, client_xpk, 56);
+    memcpy(block + sizeof(label) + 112U, server_xpk, 56);
+    n448_shake256_hash(key, naion_aead_xchacha20poly1305_ietf_KEYBYTES,
+                       block, sizeof(block));
+    naion_memzero(block, sizeof(block));
+    return 0;
+}
+
+#define NAION_CSM_SYM(x)      naion448_csm_##x
+#define NAION_CSM_CONST(x)    NAION448_CSM_##x
+#define NAION_CSM_PROV(x)     naion448_csm_prov_##x
+#define NAION_CSM_LEVEL       5
+#define NAION_CSM_PROV_SEED_BYTES     naion448_SEEDBYTES
+#define NAION_CSM_PROV_SIGN_PK_BYTES  naion448_sign_PUBLICKEYBYTES
+#define NAION_CSM_PROV_SIGN_SK_BYTES  naion448_sign_SECRETKEYBYTES
+#define NAION_CSM_PROV_SIGN_BYTES     naion448_sign_BYTES
+#define NAION_CSM_PROV_X_PK_BYTES     naion448_x448_PUBLICKEYBYTES
+#define NAION_CSM_PROV_X_SK_BYTES     naion448_x448_SECRETKEYBYTES
+#include "csm_core.h"
+#undef NAION_CSM_SYM
+#undef NAION_CSM_CONST
+#undef NAION_CSM_PROV
+#undef NAION_CSM_LEVEL
+#undef NAION_CSM_PROV_SEED_BYTES
+#undef NAION_CSM_PROV_SIGN_PK_BYTES
+#undef NAION_CSM_PROV_SIGN_SK_BYTES
+#undef NAION_CSM_PROV_SIGN_BYTES
+#undef NAION_CSM_PROV_X_PK_BYTES
+#undef NAION_CSM_PROV_X_SK_BYTES
+
 #endif /* NAION448_IMPLEMENTATION */
+
 #endif /* NAION448_H */
 
 

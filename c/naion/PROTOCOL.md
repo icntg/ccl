@@ -286,6 +286,123 @@ CA 离线使用其 Ed25519 私钥对 `server_ed25519_public_key` 这 32 字节�
 
 握手成功后，CSM-CA 的 encrypt/decrypt 直接复用 Layer 3 的包格式与方向性规则（Client 出站包明文仍携带 Client 公钥，Server 从首个解密成功的包中学习 Client 公钥）。其 API（`naion_csm_ca_client_*` / `naion_csm_ca_server_*`）在内部委托给同一套 CSM 加解密实现。
 
+## curve448 变体（naion448）
+
+`naion448.h` 实现本协议的 curve448 变体。该变体把椭圆曲线从 curve25519 换成 curve448，其余规则保持不变。Go 和 Python 的实现尚未同步，所以该变体目前只有 C 实现可以互通。在同步完成之前，naion448 不能用在需要与这两种实现互通的节点上。
+
+“curve448 比量子攻击之外的威胁更安全”是一种推断，不是经过证明的结论。长期方案仍然是后量子算法。
+
+### 算法
+
+| 项目 | naion | naion448 |
+|---|---|---|
+| 签名 | Ed25519（RFC 8032，纯无 context） | Ed448（RFC 8032，纯无 context） |
+| 密钥交换 | X25519（RFC 7748） | X448（RFC 7748） |
+| 哈希 | SHA-512 | SHAKE256（FIPS 202） |
+| AEAD | XChaCha20-Poly1305 | XChaCha20-Poly1305（不变） |
+
+Ed448 使用 RFC 8032 的纯无 context 变体，dom4 前缀是 `"SigEd448" || 0x00 || 0x00`。签名时实现必须检查 S 小于群阶 L；验证时实现必须拒绝非规范编码的点。
+
+X448 共享密钥等于全零时，本变体直接把该次运算当作加密或解密失败处理（curve25519 版本不检查这一点）。全零结果说明对端公钥属于小阶子群。
+
+### 不变的规则
+
+下面的规则都与 curve25519 版本完全相同：
+
+- 包布局和方向性明文布局。
+- 签名的覆盖范围，以及 AEAD associated data 的取值。
+- nonce 模式的语义，以及两种模式的大小预算推导方式。
+- 接收方的校验规则。
+- CA 握手流程和 SESSION 握手流程。
+- UDP payload 大小预算（1024 字节）。
+
+### 尺寸
+
+| 项目（字节） | naion | naion448 | 变化 |
+|---|---|---|---|
+| 签名 | 64 | 114 | +50 |
+| 一次性 X 公钥 | 32 | 56 | +24 |
+| 身份公钥 | 32 | 57 | +25 |
+| 固定开销（派生 nonce / 随机 nonce） | 112 / 136 | 186 / 210 | +74 |
+| 最小包长，客户端→服务端（派生 / 随机） | 144 / 168 | 243 / 267 | +99 |
+| 客户端→服务端最大载荷（派生 / 随机） | 880 / 856 | 781 / 757 | −99 |
+| 服务端→客户端最大载荷（派生 / 随机） | 912 / 888 | 838 / 814 | −74 |
+| CA 证书 | 96 | 171 | +75 |
+| SESSION 握手（client_hello / server_response） | 128 / 192 | 227 / 341 | +99 / +149 |
+| SESSION 每包开销 / 最大载荷 | 104 / 920 | 154 / 870 | +50 / −50 |
+
+所有消息都在 1024 字节以内。
+
+### 密钥派生函数
+
+X448 的共享密钥是 56 字节，而 HChaCha20 派生只接受 32 字节的密钥。因此本变体的密钥派生改用 SHAKE256。
+
+数据包（Layer 3 和 Layer 4）：
+
+```text
+kdf_out[56] = SHAKE256("naion448.csm.kdf" || shared[56] || xpk[56])
+ekey  = kdf_out[0 .. 32)
+nonce = kdf_out[32 .. 56)
+```
+
+`shared` 是本包的 X448 共享密钥。`xpk` 是本包的一次性 X448 公钥，它与 AEAD 的 AAD 是同一个值。在随机 nonce 模式下，nonce 取自随机数并且随包传输，`ekey` 的计算方式不变。
+
+会话（Layer 5）：
+
+```text
+aead_key[32] = SHAKE256("naion448.csm.sess.kdf" || shared[56] || client_xpk[56] || server_xpk[56])[0 .. 32)
+```
+
+`client_xpk` 和 `server_xpk` 是握手双方的会话 X448 公钥。它们的顺序固定为客户端在前，所以双方计算出相同的结果。
+
+### 测试向量
+
+输入（与 curve25519 版本相同的规则，外加 CA 种子）：
+
+```text
+Client Ed448 种子 = 32 字节，每个字节是 0x01
+Server Ed448 种子 = 32 字节，每个字节是 0x02
+CA Ed448 种子     = 32 字节，每个字节是 0x03
+随机源            = 每次调用都把整个缓冲区填成 0x5A
+payload           = 16 字节：00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f
+```
+
+期望输出：
+
+```text
+server_ed_pk (57 bytes) = 2eed8972539f15a26cc5c83d342ce1986f82ada1646b1410c03f0cf11a541990c6e68a7ff8779531931cacde9d6add807ead2d89581f9e2900
+client_ed_pk (57 bytes) = b95982b46f9bebc5675733aafe2f92f059660869ec93bcd50ec83d3d714c3ca5cc341c9e0ad4594d281982938cdf2d2b195f4c19698a093500
+ca_ed_pk (57 bytes) = 514c9911da1e082313bccebb9129571ac1cd6e73f4e6543fafb9f40334c9e4396ad006589694301e0d715f4f3c841cc0ab558a37fb3e4acc00
+ca_signature(server_ed_pk) (114 bytes) = b8e71828e173f1d59d03ca110a9427a828949f400680a8ab48ed438ceb357e7336930175a937b246ad2cea53ac30d3fd1dd8a9a6fc4a4b78005df5ba0dca63e5b7d68c08998edc2ceb0c6a22c939ff25101a4e0de866297b107df163d0017a50f927f8d428f25b55f779745774c6e0c83700
+
+# nonce_mode = 0（派生模式，压缩模式）
+c2s_derived (259 bytes) = 2d815c896674f0b4b639d651bc13c86d4054e3b537bfeb56c334b34269f34b813c4a2ffb393ce97cbc96a13a05f28b6f656cfec3efd2fbbb00fb18e6f537d054b52b664dc541f096077fb92ebb7b901736556f87e79fc686a5e090e1dd4249bda0f6b431b35edae1b2239a221a2641bf2e000bfab35f68e504792e6a969971e3400077505542d6b41ee1fc8a76c0a858621bcfeb46eebdb560879b29db79ab3b80e5e55367b3c114d4f7fe30d562e1a7ea6842c3659459eb6bce34b486e41527e210a1404764be9071dcb7f99d5a33ddbb53f4a97bc91aff3c597a6364b0b5f3a755d2b48600591d65c93002069b6f15e9bd7e5f45ae7731682f77eee5845a12d3e411
+s2c_derived (202 bytes) = 25f427b1e9cd0bb2ca85afa39fec0bda5b86006277015630a29858eaf61e3686e30b2ef0db0623baef461b98fb2139a111bfac0480d73c7980c3477af21e1654a35e79e9dbea2a90100ecdce6f91e66986071e601d6db56548d8b11ee1dd1751e9525bbc4eeff34c5f07234ee3ef33963f000bfab35f68e504792e6a969971e3400077505542d6b41ee1fc8a76c0a858621bcfeb46eebdb560879b29db79ab3b80e5e55367b3c114d4f7a2fb63f9453739d838c394a881d1e5d3fbde3ececd0c40be7cc6f604097afaf8
+
+# nonce_mode != 0（随机模式）
+c2s_random (283 bytes) = b3b2cd94f18770ccccf51e193412b169cdb243349aac8fa5b24c6b7d0d5d8d8df9872c369db570a27bfffb500a1e5ec4aa0e3ace9abb57338036e51d56a5516caebdee3368b0ccc8f7a309b6e3d8dae3e5c517022685e36273f8f2b3ef860fb5bc0ddaad21b29f1f74233ded5bbcbe3a21000bfab35f68e504792e6a969971e3400077505542d6b41ee1fc8a76c0a858621bcfeb46eebdb560879b29db79ab3b80e5e55367b3c114d4f75a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a988a2a8ad4f33fdef1813a08917b042a31eb4a5010bc0810b796f341c32cf72a3ed65e74f6cb9dca8f3ff3d90f6c2632f04e5b77f2c0d9ca4e85800084bce1936a9f9438d1b46236f3a752e32d28b7ca7763c65ea157a65fac
+s2c_random (226 bytes) = 4ae6ecfb7f4f2c8bcbf5cbe0405fd31963c16536f66ce212eb8852e4027a4147020435cfd982f5d872fdb2037e674dea33ee524f4115ad53003bb96b3e6255297d3991172226a120d6b2b5011dbbfcc839c5bd122490a1f936b1f274c9d62056eb34f675287a8ecf4ce96a22f23f11dd26000bfab35f68e504792e6a969971e3400077505542d6b41ee1fc8a76c0a858621bcfeb46eebdb560879b29db79ab3b80e5e55367b3c114d4f75a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a8b2c709d5e932c8db67c4fce1748fc35ab077e5fa41300a426ae452beb446fb9
+
+# CA 握手响应（171 字节，明文）= server_ed_pk | ca_signature
+ca_cert (171 bytes) = 2eed8972539f15a26cc5c83d342ce1986f82ada1646b1410c03f0cf11a541990c6e68a7ff8779531931cacde9d6add807ead2d89581f9e2900b8e71828e173f1d59d03ca110a9427a828949f400680a8ab48ed438ceb357e7336930175a937b246ad2cea53ac30d3fd1dd8a9a6fc4a4b78005df5ba0dca63e5b7d68c08998edc2ceb0c6a22c939ff25101a4e0de866297b107df163d0017a50f927f8d428f25b55f779745774c6e0c83700
+
+# SESSION 握手
+session_client_hello (227 bytes) = 0bfab35f68e504792e6a969971e3400077505542d6b41ee1fc8a76c0a858621bcfeb46eebdb560879b29db79ab3b80e5e55367b3c114d4f7b95982b46f9bebc5675733aafe2f92f059660869ec93bcd50ec83d3d714c3ca5cc341c9e0ad4594d281982938cdf2d2b195f4c19698a0935002d0b4c5c45983f759d567adc689ddfd531e16e29ef0d3ac941adf2a62965e511f94bd81921415efdfbeb6aedee8029d21704be7d4e7d6a4c004b520196cbaeb39777e16ba5552eb132ed99be7927e9d67b5a3d65e4a0a11abc1b37cbc006b651b83adb0b9ec7fa3553e76fd710a457282d00
+session_server_response (341 bytes) = 0bfab35f68e504792e6a969971e3400077505542d6b41ee1fc8a76c0a858621bcfeb46eebdb560879b29db79ab3b80e5e55367b3c114d4f7a086de619b7ea1563813be8eb8e49880a86ad7f7e2a73fadb05072730aeded320dde0bb598d641bd44126bf854e4d4a7dc59cfeae20d490000b5bc28f050cd55303fa2713ac97e33494be5c1495dbb216142287bd4bdc0a72c8d8d18c05546cc0156a9f0816c82d49737540929e9abd030002eed8972539f15a26cc5c83d342ce1986f82ada1646b1410c03f0cf11a541990c6e68a7ff8779531931cacde9d6add807ead2d89581f9e2900b8e71828e173f1d59d03ca110a9427a828949f400680a8ab48ed438ceb357e7336930175a937b246ad2cea53ac30d3fd1dd8a9a6fc4a4b78005df5ba0dca63e5b7d68c08998edc2ceb0c6a22c939ff25101a4e0de866297b107df163d0017a50f927f8d428f25b55f779745774c6e0c83700
+session_aead_key (32 bytes) = 42c5a478e4b23f83147f5f0f1b30ea5cb6448936d17ce73a8c4a02160e90df94
+
+# SESSION 数据包（固定会话密钥 + 随机 nonce = 24 字节的 0x5A）
+session_c2s (170 bytes) = 4978c7560b73f31791da7b3d8efc4f836f96428b02ec5077b228d6dda926f3b8e9675d419c2530e4b33b96deb12b0a26be9963755aa9af3d80b84498a80c8762cae150f2d6d0bd0c68854a93a80eab4bc289637373f60dba564b1be65d6df5842618e41a5c983b7fb4828a617c0e01c11c005a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a2b058073dd6238fcfea2429d88cdef85d7a6fab9e90e6b6b432f3b9cd1ac3e8a
+session_s2c (170 bytes) = 81afe1309263696339a58c28c83217276a94070b0b1c28e798004d1f04a5811cb633dd62e9c2ad35a5769719e0ff23f73b89be6ddd19ac60804599500d9e6f680670e7894a465ecd54945935a7b7148cd13be58d84a8bcf5c6d1f68c90cd66c4aaa6985330c5b9eb967ab356511184ab30005a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a2b058073dd6238fcfea2429d88cdef85d7a6fab9e90e6b6b432f3b9cd1ac3e8a
+```
+
+注意：
+
+- 这组向量目前只有 C 实现可以复现。Go 和 Python 的实现同步之后，它们也必须逐字节复现这些结果。
+- CA 握手后的第一个数据包与 Layer 3 派生模式的 `c2s_derived` 完全相同。两种层的身份密钥相同，并且派生模式不消耗随机数。
+- SESSION 的数据包始终使用随机 nonce，所以两个方向的包都含有 24 字节的 0x5A。
+- 同一方向的两个向量使用相同的一次性 X448 密钥对，因为固定的随机源每次都返回相同的字节。
+
 ## 跨语言一致性
 
 `naion.h`、`csm.py`、`csm.go` 应实现同一协议：
