@@ -1,0 +1,565 @@
+# Naion Curve448 — naion448 设计文档
+
+> 状态：计划阶段（未实现）
+> 日期：2026-12-06
+> 已确定的事项：签名和密钥交换采用标准的 Ed448（RFC 8032）和 X448（RFC 7748）；CSM 协议引擎做成共用一份；Go 和 Python 的同步改造不纳入本次工作。
+> 影响：本方案新增 `naion448.h` 和 `csm_core.h`，并且把 `naion.h` 中 CSM 的实现移到 `csm_core.h`。naion 的对外 API、线格式和测试向量都保持不变。
+> 与 plan03（Layer 5）和 plan04（nonce 隐式化）的关系：见「十二」。
+
+---
+
+## 〇、背景与动机
+
+### 0.1 2026 年 12 月的官方表态
+
+2026 年 12 月，美国官方就传统公钥密码的风险发布了两份文件：
+
+- 12 月 1 日，NSA 发布网络安全通告《Immediate Actions to Push Toward PQC》。通告要求各单位清点并移除“不在 CNSA 2.0 或 CNSA 1.0 之内的算法”，并且举例如下：DSA、“P-384 和 P-521 之外的椭圆曲线”、EdDSA、已弃用的 DH 组和配对密码。
+- 12 月 2 日至 3 日，ONCD、NSA 和 CISA 发布联合声明。Amazon、Anthropic、Apple、Cloudflare、Google、Meta、Microsoft、OpenAI 和 Oracle 九家公司也发布联合声明，它们支持尽快迁移到 NIST 的后量子密码标准。
+
+关于攻击本身，公开的渠道没有任何技术细节。Filippo Valsorda 根据通告的措辞推测，这次进展是针对约 256 位群的经典攻击。Bruce Schneier 在博客中写道，他从可靠来源得知 P-256 已被破解。Adam Back 等专家则公开表示怀疑。
+
+来源说明：在编写本文件的网络上，NSA 的一手 PDF 无法访问。上面引用的通告措辞来自三篇相互独立的二手文章，它们引用的是同一句原文。
+
+### 0.2 curve448 能解决什么，不能解决什么
+
+| 关注点 | curve448 的效果 |
+|---|---|
+| 256 位曲线被新的经典攻击削弱 | curve448 的安全强度约为 224 位，它比 Curve25519 的 128 位多出 96 位的余量。 |
+| 官方是否认可 Curve448 | Curve448 不在 NSA 的认可清单里，官方也没有对它表态。“更大的群是安全的”这一判断是从“P-384 仍然被认可”推导出来的，它属于合理推断，不属于官方保证。 |
+| 曲线常数是否藏有后门 | Curve25519 和 Curve448 的常数都是公开透明的构造。目前没有证据表明 Curve25519 存在问题。 |
+| 量子计算机 | curve448 不能抵抗量子计算机。量子算法可以破解所有这一类椭圆曲线。 |
+| 实现层面的漏洞 | 结果取决于实现。libdecaf 按照常量时间的要求设计（程序的运算时间不随密钥的内容而变化），本方案原样保留它的算法结构。 |
+
+### 0.3 本方案在整体安全规划中的位置
+
+naion448 是一份成本较低的短期保险。长期方案是后量子算法，但是后量子密钥交换的单个字段就有 768～1568 字节，它无法放进 CSM 的 1024 字节 UDP 包，所以后量子方案需要重新设计握手流程。在现有的包预算内，curve448 是短期内唯一可以落地的加固方式。
+
+## 一、目标与非目标
+
+### 1.1 目标
+
+1. 本方案新增库 `naion448`。它用 Ed448 和 X448 替换 naion 的 Ed25519 和 X25519，并且提供与 naion 同名的 CSM、CSM-CA、CSM-SESSION 接口。
+2. CSM 协议引擎只保留一份实现。naion 和 naion448 通过各自的提供方（提供曲线运算的那一层代码）共用这个引擎。
+3. naion 的对外 API、线格式和测试向量保持不变。
+4. naion448 可以在 MinGW、MSVC（v141_xp）和 musl 三种工具链下编译，并且它可以在 Windows XP 和 Linux 上运行。
+
+### 1.2 非目标
+
+- Go（cgl）和 Python（cpl）实现的同步改造。
+- naion448 的 C++ 封装。
+- `cert.hpp`、`plugins.hpp`、`config.hpp` 的证书格式向 Ed448 的迁移。
+- Decaf 签名、Decaf 点运算的通用接口、Ed448 的 prehash 变体和 context 变体。
+- 后量子算法和混合密钥交换。
+- 针对特定 CPU 的优化后端。
+- 协议层面的其他改动，例如为不同用途的签名增加域分离标签。
+
+### 1.3 已确定的事项与被否决的方案
+
+| 事项 | 决定 | 理由 |
+|---|---|---|
+| 签名和密钥交换的算法 | 采用标准的 Ed448 和 X448。 | Go 和 Python 都有现成的库可以与标准算法互通，RFC 也提供官方测试向量。Decaf 是 libdecaf 自有的非标准方案，其他库基本不支持它。 |
+| CSM 引擎 | 做成共用一份。 | 如果 naion448.h 复制一份 CSM 实现，那么以后修复一个安全漏洞时就需要改动两处代码。 |
+| Go 和 Python 的改造 | 不纳入本次工作。 | 这一项由用户决定。在这两种实现同步之前，naion448 的包不能发给 Go 或 Python 节点。 |
+| naion448 与 naion 的关系 | naion448 是新增的可选变体，它不替换 naion。 | 现有部署仍然依赖 naion，并且迁移期需要新旧两种变体同时存在。 |
+| 编译期开关方案（否决） | 否决“用一个宏在 naion 内部切换曲线”的做法。 | 那种做法使一个程序无法同时使用两种变体，并且它使 naion 的线格式随编译选项而变化。 |
+| 公共声明的方式 | 两个头文件各自手写公共声明，只有实现是共用的。 | 手写的声明清晰易读，并且 IDE 可以正常跳转。 |
+
+## 二、libdecaf 的分析结论
+
+### 2.1 基本信息
+
+- libdecaf 的作者是 Mike Hamburg，它的许可证是 MIT 许可证，所以修改后的版本可以放进本仓库。
+- ccl 的许可证是 GPLv3。MIT 许可证与 GPLv3 兼容，条件是保留原有的版权声明和许可声明。因此 `naion448.h` 的文件头必须带上 libdecaf 的 MIT 声明（Copyright (c) 2014-2017 Cryptography Research, Inc.）。
+- 本方案以镜像仓库 `potatosalad/ed448goldilocks`（SourceForge 官方仓库的镜像）的分支 `features-20261025-v1.0.5` 为基准，提交号是 `a63abfb5ee16ec9a37ab40c302be70e7a5e576c0`。
+- 该分支的变更记录包含以下与安全相关的修复：v1.0.1（2020 年 10 月）修复验签的可延展性问题；v1.0.2（2022 年 7 月）弃用“私钥和公钥分开传入”的签名接口；v1.0.4（2026 年 9 月）修复 RFC 7748 的公钥最高位掩码问题。
+- 上游的 CMake 脚本在 MSVC 上只使用纯 32 位的域运算实现（`arch_32`）。
+
+### 2.2 curve448 在 libdecaf 中的三套用法
+
+| 用法 | 函数前缀 | 所属标准 | 本方案是否采用 |
+|---|---|---|---|
+| Decaf 签名 | `decaf_448_*` | 无（libdecaf 自有） | 不采用 |
+| Ed448 签名 | `decaf_ed448_*` | RFC 8032 | 采用 |
+| X448 密钥交换 | `decaf_x448` | RFC 7748 | 采用 |
+
+### 2.3 源码形态与移植方式
+
+libdecaf 的大部分 C 源码由 Python 生成器套用模板产出，并且它同时包含两条曲线和五种 CPU 架构的实现。因此本方案不直接拷贝源码。移植按照下面的步骤进行：
+
+1. 实施者在开发时用上游的生成器生成 `ed448goldilocks` 曲线的具体代码。生成的结果提交到仓库，所以构建时不需要 Python。
+2. 实施者删除与 RFC 8032 和 RFC 7748 无关的函数。附录 A 列出了保留的函数。
+3. 实施者把剩余的函数改写成本仓库的代码风格，并且把它们合并到 `naion448.h` 中。
+
+算法公式本身不做任何改动。正确性由 RFC 的官方测试向量、以及与上游库的差分测试来保证。
+
+### 2.4 代码量
+
+| 部分 | 上游行数 | 移植后的估计行数 |
+|---|---|---|
+| 域运算（`arch_32` 的 `f_impl`、`f_generic`、`f_arithmetic`、`f_field`） | 399 | 约 400 |
+| 标量运算（`scalar.tmpl.c`） | 332 | 约 270 |
+| 点运算和签名编码（`decaf.tmpl.c`，移植时只取需要的部分） | 1622 | 约 850 |
+| Ed448 签名和验签（`eddsa.tmpl.c`） | 411 | 约 150 |
+| SHAKE256（上游的 `shake.c`，不含 Keccak 置换本身） | 187 | 约 120 |
+| 常量时间辅助函数（`word.h` 和 `constant_time.h`，移植时只取 32 位部分） | 664 | 约 80 |
+| 预计算表（`decaf_tables.c`） | 354 | 约 354 |
+| 合计 | | 约 2200 |
+
+作为对照，`naion.h` 中 Ed25519、X25519 和 SHA-512 的实现一共约 1070 行，其中 SHA-512 约 210 行。
+
+## 三、总体架构
+
+### 3.1 分层
+
+| 层 | naion（现状） | naion448（新增） |
+|---|---|---|
+| Layer 1 | XChaCha20、BLAKE2b、随机数 | 复用 naion.h |
+| Layer 2 | XChaCha20-Poly1305 AEAD | 复用 naion.h |
+| Layer 3 | Ed25519、X25519、CSM | Ed448、X448、CSM |
+| Layer 4 | CSM-CA | CSM-CA |
+| Layer 5 | CSM-SESSION | CSM-SESSION |
+
+Layer 3 到 Layer 5 的协议引擎是同一份代码（`csm_core.h`）。两种变体各自向引擎提供曲线运算。
+
+`naion448.h` 包含 `naion.h`，并且它只使用 `naion.h` 第 1、2 层的公开接口：AEAD 加密和解密、`naion_memzero`、随机数提供方和 `naion_init`。如果程序不需要 Ed25519，那么它可以在包含 `naion448.h` 之前定义 `NAION_LAYER_CSM=0`，这样 Ed25519 的代码不会被编译进来。
+
+### 3.2 文件结构
+
+| 文件 | 动作 | 内容 |
+|---|---|---|
+| `c/naion/csm_core.h` | 新增 | CSM 协议引擎的实现。`naion.h` 和 `naion448.h` 各包含它一次。 |
+| `c/naion/naion448.h` | 新增 | naion448 的公共 API，以及 Ed448、X448、SHAKE256 的实现。 |
+| `c/naion/naion.h` | 修改 | CSM、CSM-CA、CSM-SESSION 的实现区（当前是第 5047～6521 行）移到 `csm_core.h`。公共部分不变。 |
+| `c/ccl.h`、`c/ccl.c` | 修改 | 登记 naion448：`ccl.h` 包含 `naion/naion448.h`，`ccl.c` 定义 `NAION448_IMPLEMENTATION`。 |
+| `c/test/test_naion448.c` | 新增 | naion448 的单元测试（cutest）。 |
+| `c/test/entry.c`、`c/CMakeLists.txt` | 修改 | 把新的测试套件加入 `ccl_test`。 |
+| `c/naion/PROTOCOL.md` | 修改 | 新增“curve448 变体”一节。 |
+| `c/naion/CLAUDE.md`、`BUILD.md`、`README.md` | 修改 | 同步模块表和测试清单。 |
+
+### 3.3 两种变体的共存
+
+`ccl.h` 同时包含 `naion.h` 和 `naion448.h`，所以使用 C 层的程序可以同时调用两种变体。naion448 的全部符号都带有 `naion448_` 前缀，因此两种变体不会发生符号冲突。
+
+## 四、CSM 协议引擎（csm_core.h）
+
+### 4.1 引擎的边界
+
+`csm_core.h` 只包含实现，它不包含公共声明。两个头文件各自保留手写的结构体定义和函数原型。
+
+`csm_core.h` 不能单独被包含。提供方头文件必须在实现区里先定义 4.2 节列出的宏，然后包含它，最后取消这些宏的定义。`csm_core.h` 不使用包含保护。如果同一个提供方包含它两次，那么编译器会因为重定义而报错。
+
+引擎里的每一个符号（包括静态函数）都必须经过前缀宏生成。只有这样，同一个编译单元里的两次包含才不会发生重定义。
+
+### 4.2 提供方接口
+
+引擎使用四个前缀宏。下面的名称是拟定名称，实施时可以微调：
+
+```c
+/* The provider defines these macros before it includes csm_core.h. */
+#define NAION_CSM_SYM(x)    naion_csm_##x        /* public functions and struct types */
+#define NAION_CSM_CONST(x)  NAION_CSM_##x        /* enum constants and public size macros */
+#define NAION_CSM_PROV(x)   naion_csm_prov_##x   /* provider functions */
+#define NAION_CSM_LEVEL     5                    /* 3: CSM; 4: + CSM-CA; 5: + CSM-SESSION */
+```
+
+naion448 提供方把前三个宏分别展开为 `naion448_csm_##x`、`NAION448_CSM_##x` 和 `naion448_csm_prov_##x`，它的 `NAION_CSM_LEVEL` 固定为 5。
+
+提供方必须定义的尺寸宏：
+
+| 宏 | naion | naion448 |
+|---|---|---|
+| `NAION_CSM_PROV_SEED_BYTES` | 32 | 32 |
+| `NAION_CSM_PROV_SIGN_PK_BYTES` | 32 | 57 |
+| `NAION_CSM_PROV_SIGN_SK_BYTES` | 64 | 57 |
+| `NAION_CSM_PROV_SIGN_BYTES` | 64 | 114 |
+| `NAION_CSM_PROV_X_PK_BYTES` | 32 | 56 |
+| `NAION_CSM_PROV_X_SK_BYTES` | 32 | 56 |
+
+提供方必须实现的函数。每个函数在成功时返回 0，在失败时返回非 0：
+
+| 函数 | 含义 | naion 的实现 | naion448 的实现 |
+|---|---|---|---|
+| `seed_keypair(pk, sk, seed)` | 由身份种子生成密钥对 | `naion_sign_ed25519_seed_keypair` | `naion448_sign_keypair` |
+| `sign_detached(sig, msg, len, sk)` | 产生分离签名 | `naion_sign_ed25519_detached` | `naion448_sign` |
+| `verify_detached(sig, msg, len, pk)` | 验证分离签名 | `naion_sign_ed25519_verify_detached` | `naion448_sign_verify` |
+| `pk_to_x(xpk, pk)` | 把身份公钥转换为密钥交换公钥 | `naion_sign_ed25519_pk_to_curve25519` | `naion448_sign_pk_to_x448` |
+| `sk_to_x(xsk, sk)` | 把身份私钥转换为密钥交换私钥 | `naion_sign_ed25519_sk_to_curve25519` | `naion448_sign_sk_to_x448` |
+| `x_keypair(xpk, xsk)` | 生成一次性的密钥交换密钥对 | `naion_box_keypair` | `naion448_x448_keypair` |
+| `x_shared(shared, xsk, xpk)` | 计算共享密钥 | `naion_scalarmult_curve25519` | `naion448_x448` |
+| `packet_kdf(ekey, nonce, shared, xpk)` | 由数据包的共享密钥导出 AEAD 密钥和 nonce | 两次 `hchacha20` 调用，与现状相同 | SHAKE256，见 6.3 |
+| `session_kdf(key, shared, client_xpk, server_xpk)` | 由会话的共享密钥导出 AEAD 密钥 | `hchacha20`，与现状的 `beforenm` 相同 | SHAKE256，见 6.3 |
+
+对称层的接口不随曲线变化，所以引擎直接调用 `naion.h` 的公开函数 `naion_aead_xchacha20poly1305_ietf_encrypt_detached`、`naion_aead_xchacha20poly1305_ietf_decrypt_detached` 和 `naion_memzero`。AEAD 密钥（32 字节）、MAC（16 字节）和 nonce（24 字节）的尺寸也属于对称层，引擎直接取 `naion.h` 的常量。
+
+### 4.3 naion.h 的改动
+
+1. `naion.h` 在 Layer 3 的实现区里新增 4.2 节的 9 个提供方函数。它们都是对现有原语的薄封装。
+2. CSM、CSM-CA、CSM-SESSION 的实现区移到 `csm_core.h`。移动时的改动只有三类：
+   - 符号名改为经过前缀宏生成；
+   - 对原语的直接调用改为对提供方函数的调用；
+   - 会话层和 CA 握手里 6 处直接调用 Ed25519 签名或验签的地方，改为调用引擎内部的 `internal_sign` 和 `internal_verify`。
+3. `naion.h` 根据它自己的分层开关（`NAION_LAYER_CSM`、`NAION_LAYER_CSM_CA`、`NAION_LAYER_CSM_SESSION`）计算出 `NAION_CSM_LEVEL`，然后在原来的位置包含 `csm_core.h`。naion 的分层开关因此保持有效。
+
+naion 提供方的 `packet_kdf`、`session_kdf` 和 `x_shared` 必须与现有代码的计算过程逐步相同，这样 naion 的线格式和测试向量才能逐字节不变。特别是 `x_shared` 不加入全零检查，因为这个检查会改变 naion 的行为。
+
+### 4.4 naion448.h 的声明方式
+
+`naion448.h` 的公共部分手写以下内容。它们的名称、参数顺序和语义都与 naion 的对应项相同，只有前缀和尺寸不同：
+
+- 错误码枚举 `NAION448_CSM_OK` 和 `NAION448_CSM_ERR_*`。它们的取值与 naion 的对应项相同。
+- 尺寸宏，例如 `NAION448_CSM_PACKET_OVERHEAD_EX` 和 `NAION448_CSM_CA_CERT_BYTES`。
+- 六个结构体：`naion448_csm_client`、`naion448_csm_server`、`naion448_csm_ca_client`、`naion448_csm_ca_server`、`naion448_csm_sess_client`、`naion448_csm_sess_server`。
+- CSM、CSM-CA、CSM-SESSION 的全部公共函数原型。
+
+六个结构体的字段名与 naion 的对应结构体相同，只有数组尺寸不同。字段名保持不变是共用引擎的前提，因为引擎通过字段名访问结构体。`ed_seed`、`ed_public_key` 这些字段名对 Ed448 同样适用，因为 Ed448 属于 EdDSA 签名体系。
+
+naion448 的结构体与引擎的期望不一致时，编译器会报错。公共原型与引擎里的定义不一致时，调用方在链接时会报错。单元测试会调用每一个公共函数，所以这类错误在测试阶段就会暴露。
+
+## 五、naion448 的原语
+
+### 5.1 公共 API
+
+```c
+#define naion448_SEEDBYTES              32U
+#define naion448_sign_PUBLICKEYBYTES    57U
+#define naion448_sign_SECRETKEYBYTES    57U
+#define naion448_sign_BYTES             114U
+#define naion448_x448_PUBLICKEYBYTES    56U
+#define naion448_x448_SECRETKEYBYTES    56U
+
+typedef struct naion448_sign_keypair {
+    uint8_t public_key[naion448_sign_PUBLICKEYBYTES];
+    uint8_t secret_key[naion448_sign_SECRETKEYBYTES];
+} naion448_sign_keypair;
+
+int32_t naion448_sign_keypair(naion448_sign_keypair *kp, const uint8_t seed[naion448_SEEDBYTES]);
+int32_t naion448_sign(uint8_t sig[naion448_sign_BYTES], const naion448_sign_keypair *kp,
+                      const uint8_t *msg, size_t len);
+int32_t naion448_sign_verify(const uint8_t sig[naion448_sign_BYTES],
+                             const uint8_t pk[naion448_sign_PUBLICKEYBYTES],
+                             const uint8_t *msg, size_t len);
+int32_t naion448_sign_pk_to_x448(uint8_t xpk[naion448_x448_PUBLICKEYBYTES],
+                                 const uint8_t pk[naion448_sign_PUBLICKEYBYTES]);
+int32_t naion448_sign_sk_to_x448(uint8_t xsk[naion448_x448_SECRETKEYBYTES],
+                                 const uint8_t sk[naion448_sign_SECRETKEYBYTES]);
+int32_t naion448_x448_keypair(uint8_t xpk[naion448_x448_PUBLICKEYBYTES],
+                              uint8_t xsk[naion448_x448_SECRETKEYBYTES]);
+int32_t naion448_x448(uint8_t shared[naion448_x448_PUBLICKEYBYTES],
+                      const uint8_t xsk[naion448_x448_SECRETKEYBYTES],
+                      const uint8_t xpk[naion448_x448_PUBLICKEYBYTES]);
+int32_t naion448_shake256(uint8_t *out, size_t outlen, const uint8_t *in, size_t inlen);
+```
+
+输出参数排在输入参数之前，这与本仓库的约定一致。CSM、CSM-CA 和 CSM-SESSION 的函数与 naion 的对应函数只有前缀不同（前缀是 `naion448_csm_`），它们的参数和语义都相同。
+
+### 5.2 返回值
+
+原语的返回值遵循本仓库的约定：
+
+| 常量 | 值 | 类别 | 含义 |
+|---|---|---|---|
+| `NAION448_OK` | 0 | 无异常 | 成功 |
+| `NAION448_ERR_VERIFY` | 1 | 业务异常 | 签名无效 |
+| `NAION448_ERR_INVALID_KEY` | 2 | 业务异常 | 对方的公钥不是合法的曲线点，或者共享密钥为全零 |
+| `NAION448_ERR_INVALID_ARGUMENT` | −1 | 系统异常 | 参数是空指针 |
+| `NAION448_ERR_RANDOM_PROVIDER` | −2 | 系统异常 | 随机数提供方不可用 |
+| `NAION448_ERR_CRYPTO` | −3 | 系统异常 | 内部运算失败 |
+
+CSM 层的错误码沿用 naion 的名称和取值，这样共用的引擎不需要区分两套错误码。
+
+### 5.3 密钥派生
+
+- 身份种子保持 32 字节，它与 naion 相同。Ed448 私钥（57 字节）是 `SHAKE256(seed)` 的前 57 字节。
+- 签名和密钥交换共用同一个身份。X448 私钥是 `SHAKE256(Ed448 私钥)` 的前 56 字节。X448 公钥由 Ed448 公钥的 y 坐标经过有理映射得到：`u = y² · (1 − d·y²) / (1 − y²)`，其中 d = −39081。这两个转换公式都来自 libdecaf。
+- `naion448_sign_pk_to_x448` 在转换之前先验证 Ed448 公钥。如果公钥不是规范编码，或者它不对应曲线上的点，那么函数返回 `NAION448_ERR_INVALID_KEY`。libdecaf 的转换函数不做这项验证，本方案补上了它。
+
+已知取舍：按照上面的派生方式，Ed448 的签名标量和 X448 的密钥交换标量是同一个整数。naion 现有的 Ed25519→X25519 转换也是这种情况。目前没有已知的攻击可以从 Ed448 签名中恢复标量。这一取舍换来的是每个身份只需要传输一个 57 字节的公钥。
+
+### 5.4 Ed448 签名
+
+- 签名和验签按照 RFC 8032 实现。dom4 取固定的形式：`"SigEd448" || 0x00 || 0x00`，也就是没有 prehash，也没有 context。
+- 签名是确定性的。同一个密钥对同一条消息总是产生同一个签名。
+- 签名函数只接受密钥对结构。它不接受分开传入的私钥和公钥，所以调用方不可能把公钥配错。
+- 验签采用严格模式，它包含下面三项检查：
+  1. 签名的 S 部分必须小于群阶 L，否则拒绝。
+  2. 公钥 A 和点 R 必须是规范编码的曲线点，否则拒绝。
+  3. 引擎直接检查等式 `[S]B = R + [k]A`。RFC 8032 允许用这个等式代替乘以余因子的等式。这个检查比 RFC 的默认检查更严格，并且它接受所有诚实生成的签名。
+- 验签的运算对象全部是公开数据，所以验签路径可以使用非常量时间的算法（上游的 wNAF 算法）。
+
+### 5.5 X448 密钥交换
+
+- 本方案采用 RFC 7748 的蒙哥马利梯子，基点是 u = 5，曲线参数 A 是 156326。标量的处理方式与 RFC 相同：清除最低两位，并且置位第 447 位。
+- 对方的 u 坐标可以是非规范值（不小于 p 的值）。函数按照 RFC 的要求把它当作模 p 之后的值来处理。
+- 共享密钥为全零时，函数返回 `NAION448_ERR_INVALID_KEY`。
+- 生成 X448 公钥时，函数直接对基点使用梯子算法。libdecaf 另外提供一种借助 Edwards 曲线和预计算表来生成公钥的函数（`decaf_x448_derive_public_key`）。本方案不移植它，因为这个函数不能用于计算对方的公钥，并且梯子算法更简单。
+
+### 5.6 SHAKE256
+
+- 实现包含 Keccak-f[1600] 置换和海绵结构。码率是 136 字节，填充规则遵循 FIPS 202。
+- 公共接口只有一次性函数 `naion448_shake256`。签名和验签在内部使用流式接口。
+- SHAKE256 同时服务于三个用途：Ed448 本身、CSM 的密钥派生、身份私钥的扩展。
+
+### 5.7 域运算后端和预计算表
+
+- 本方案只移植 `arch_32`。它使用 16 个 28 位的肢体，乘法只用 32×32→64 的整数乘法。它在所有目标平台上都能编译，并且它不依赖字节序。
+- 预计算表从上游的 `decaf_tables.c` 原样复制。它包含基点的 comb 表（240 个域元素）和 wNAF 表（96 个域元素），二进制大小约 22 KB。表中的数据与字节序无关。
+- 上游的 `gf_sqr` 直接调用 `gf_mul`。本方案保持这个做法。
+
+### 5.8 常量时间和清零
+
+- 所有依赖私钥的运算都来自 libdecaf，它们包括 Ed448 签名、X448 梯子、标量乘法和预计算表的查表。这些运算的分支和访存位置不依赖私钥的值。移植时不改变这些函数的控制流程。
+- 移植时不对涉及私钥的代码做优化。例如，实施者不能把常量时间的选择改成普通分支。
+- 涉及私钥的栈上临时变量在所有退出路径上都被清零。公共函数按照本仓库的 `goto __ERROR__` / `__FREE__` 结构组织清零逻辑。
+- 移植时删除上游的 `abort()` 调用，并且删除那些调用了已删除函数的 `assert()`。
+
+## 六、线格式和大小预算
+
+### 6.1 不变的规则
+
+下面的内容都与 PROTOCOL.md 现有的规定相同：
+
+- 包布局和方向性明文布局；
+- 签名的覆盖范围，以及 AAD 的取值；
+- nonce 模式的语义；
+- 接收方的校验规则；
+- CA 握手流程和 SESSION 握手流程。
+
+### 6.2 尺寸变化
+
+| 项目（字节） | naion | naion448 | 变化 |
+|---|---|---|---|
+| 签名 | 64 | 114 | +50 |
+| 一次性 X 公钥 | 32 | 56 | +24 |
+| 身份公钥 | 32 | 57 | +25 |
+| 固定开销（派生 nonce / 随机 nonce） | 112 / 136 | 186 / 210 | +74 |
+| 最小包长，客户端→服务端（派生 / 随机） | 144 / 168 | 243 / 267 | +99 |
+| 客户端→服务端最大载荷（派生 / 随机） | 880 / 856 | 781 / 757 | −99 |
+| 服务端→客户端最大载荷（派生 / 随机） | 912 / 888 | 838 / 814 | −74 |
+| CA 证书 | 96 | 171 | +75 |
+| SESSION 握手（client_hello / server_response） | 128 / 192 | 227 / 341 | +99 / +149 |
+| SESSION 每包开销 / 最大载荷 | 104 / 920 | 154 / 870 | +50 |
+
+所有消息都在 1024 字节以内。
+
+### 6.3 密钥派生函数
+
+X448 的共享密钥是 56 字节，而 naion 现有的 HChaCha20 派生只接受 32 字节的密钥。因此 naion448 的密钥派生改用 SHAKE256。
+
+数据包（Layer 3 和 Layer 4）：
+
+```text
+kdf_out[56] = SHAKE256("naion448.csm.kdf" || shared[56] || xpk[56])
+ekey  = kdf_out[0 .. 32)
+nonce = kdf_out[32 .. 56)
+```
+
+`shared` 是本包的 X448 共享密钥。`xpk` 是本包的一次性 X448 公钥，它与 AEAD 的 AAD 是同一个值。在随机 nonce 模式下，nonce 取自随机数并且随包传输，`ekey` 的计算方式不变。
+
+会话（Layer 5）：
+
+```text
+aead_key[32] = SHAKE256("naion448.csm.sess.kdf" || shared[56] || client_xpk[56] || server_xpk[56])[0 .. 32)
+```
+
+`client_xpk` 和 `server_xpk` 是握手双方的会话 X448 公钥。它们的顺序固定为客户端在前，所以双方计算出相同的结果。
+
+把公钥纳入派生输入是一种低成本的加固。派生密钥因此除了依赖共享密钥之外，还依赖包里的公钥字段。这种做法与其他协议（例如 Noise）的通行做法一致。
+
+### 6.4 测试向量
+
+- PROTOCOL.md 现有的测试向量继续属于 naion。
+- 第 3 步用 C 实现生成一组 naion448 的向量，并且把它们写入 PROTOCOL.md 的“curve448 变体”一节。输入规则与现有向量相同：Client 种子是 0x01×32，Server 种子是 0x02×32，随机数提供方每次填充 0x5A，载荷是 16 字节的递增序列。
+- 在 Go 和 Python 的实现同步之前，文档明确标注“这组向量目前只有 C 实现可以复现”。
+
+## 七、简化清单
+
+| 来源 | 移除的内容 | 理由 |
+|---|---|---|
+| libdecaf | Curve25519 的全部代码 | naion 已经提供 Ed25519 和 X25519。 |
+| libdecaf | Decaf 点运算的通用接口：点的编码和解码、Elligator 隐写、哈希到曲线、运行时生成预计算表、通用的可变基点标量乘法、双标量乘法的其他变体 | CSM 不需要这些接口。 |
+| libdecaf | 四种带 SIMD 或汇编的架构实现（`arch_x86_64`、`arch_ref64`、`arch_arm_32`、`arch_neon`） | 纯 32 位实现在所有平台上都能编译。 |
+| libdecaf | Python 生成器、CMake、C++ 封装、SHA-512、`spongerng` | 构建时不需要它们。 |
+| naion | libsodium 兼容接口：`naion_box_*`、`naion_kx_*`、匿名密封、XSalsa20、运行时切换开关、兼容别名 | CSM 只用到 AEAD，这些接口属于兼容层。 |
+| libdecaf | Ed448 的 prehash 变体和 context 变体 | CSM 的消息不超过 1024 字节，并且协议不使用 context。 |
+
+## 八、测试计划
+
+### 8.1 原语（test_naion448.c）
+
+| 测试组 | 内容 |
+|---|---|
+| SHAKE256 | NIST 发布的 SHAKE256 已知答案测试向量（来源是 NIST CAVP 的 Secure Hashing 页面）。分段输入与一次性输入的结果必须相同。输出长度取 1、135、136、137 和 512 字节。 |
+| Ed448 已知向量 | RFC 8032 第 7.4 节中不带 context 的向量。这些向量的消息长度分别是 0、1、11、12、13、64、256 和 1023 字节。 |
+| Ed448 负面用例 | 篡改签名或消息的任意一个字节后，验签必须失败。S 不小于 L 时，验签必须拒绝。公钥或 R 点不是规范编码时，验签必须拒绝。公钥不对应曲线上的点时，验签必须拒绝。使用错误的公钥时，验签必须失败。 |
+| Ed448 确定性 | 同一个密钥对同一条消息签名的结果必须相同。 |
+| X448 已知向量 | RFC 7748 第 5.2 节的两个向量和迭代向量，以及第 6.2 节的密钥协商向量。迭代向量在 1 次和 1000 次迭代之后的检查点必须一致。1000000 次迭代的检查点耗时很长，所以它只在手动验证时运行。 |
+| X448 负面用例 | 对方的 u 坐标是非规范值时，结果必须与规范值的结果相同。对方的公钥使共享密钥为全零时，函数必须返回 `NAION448_ERR_INVALID_KEY`。 |
+| 密钥转换的一致性 | 对 1000 组随机种子，下面两个值必须相等：由 `naion448_sign_sk_to_x448` 得到的私钥对基点求出的 X448 公钥，以及 `naion448_sign_pk_to_x448` 的输出。 |
+| 密钥转换的负面用例 | Ed448 公钥不是规范编码，或者它不对应曲线上的点时，`naion448_sign_pk_to_x448` 必须返回 `NAION448_ERR_INVALID_KEY`。 |
+| 参数检查 | 空指针必须返回 `NAION448_ERR_INVALID_ARGUMENT`。随机数提供方不可用时，`naion448_x448_keypair` 必须返回 `NAION448_ERR_RANDOM_PROVIDER`。 |
+| 差分测试 | 对 1000 组随机的种子、消息、标量和公钥，比较本实现与上游 libdecaf 的输出。比较的对象是 Ed448 公钥、签名、验签结果、X448 结果和两种密钥转换。差分测试的程序放在临时目录里，它不提交到仓库。 |
+
+### 8.2 CSM
+
+- CSM 的测试与现有 CSM 测试的覆盖范围一一对应。它们包括创建、往返、空载荷、篡改每一个字节、截断、重放、nonce 模式不匹配和 UDP 预算边界。
+- CA 握手的测试包括证书长度、错误的 CA 公钥和被篡改的证书。
+- SESSION 的测试包括握手往返、错误的握手顺序、握手完成之前发起的加密请求和重放。
+- 负面用例包括对方的身份公钥不是合法的 Ed448 点，以及随机数提供方不可用时加密函数返回错误而不是发出包。
+- 共存测试检查两件事：同一个进程里 naion 和 naion448 的 CSM 同时工作，并且它们互不干扰。
+- 互斥测试检查两件事：naion 的客户端无法解开 naion448 的包，反过来也一样。
+
+### 8.3 工具链和目标机器
+
+| 环境 | 方法 | 检查内容 |
+|---|---|---|
+| MinGW gcc | BUILD.md 第 2 节的命令 | 编译无警告。`ccl_test`、`naion_test` 和 `cpl_test` 全部通过。 |
+| MSVC v141_xp（x86） | `build_cl.bat` | 编译无警告。全部测试通过。 |
+| musl（Alpine 容器） | BUILD.md 第 3 节的命令 | 静态链接的测试程序全部通过。 |
+| Windows XP（10.0.0.37） | 复制 `ccl_test.exe` 之后运行 | 测试通过。 |
+| Linux（10.0.0.35） | 复制 musl 静态程序之后运行 | 测试通过。 |
+
+### 8.4 性能和栈占用
+
+- 第 0 步记录基线数字。第 3 步在同样的环境下记录 naion448 的数字，并且把它们与 naion 的数字对照。
+- 实施者用 `-fstack-usage`（GCC）测量验签和签名路径的最大栈占用。完成标准是不超过 32 KB。
+
+## 九、实施步骤和完成标准
+
+| 步骤 | 内容 | 完成标准 |
+|---|---|---|
+| 0. 验证基线 | 在临时目录里构建上游 libdecaf，运行它的测试，并且测量性能 | 两种编译器都构建成功，测试通过，基线数字记录在附录 B。 |
+| 1. 抽出 CSM 引擎 | 按 4.3 修改 `naion.h`，新增 `csm_core.h` | naion 的对外 API 不变，现有测试和跨语言向量逐字节不变。 |
+| 2. 移植 448 原语 | 按 2.3 和附录 A 完成 `naion448.h` 的原语部分 | 8.1 的测试全部通过，差分测试全部一致。 |
+| 3. 接入 CSM | 用 naion448 的提供方实例化引擎，并且登记到构建系统和文档 | 8.2 和 8.3 的测试全部通过，8.4 的数字有记录。 |
+| 4. 清理 | 删除临时目录，补全实施记录 | 仓库里没有残留的临时文件。 |
+
+### 9.1 第 0 步的细节
+
+- 构建时强制使用 `arch_32`，因为上游的 CMake 在 x86_64 上默认选择 `arch_x86_64`。
+- 测量的对象是 Ed448 签名、Ed448 验签和 X448。同一个进程里也测量 naion 的 Ed25519 签名、Ed25519 验签和 X25519，作为对照。
+- 这一步会运行下载的第三方代码，所以它只能在用户同意之后执行。它不改动仓库里任何受跟踪的文件。
+
+### 9.2 第 1 步的细节
+
+- 这一步的改动单独成一个提交，便于审查和回退。
+- `git diff` 不涉及 `naion.h` 的公共声明区。
+- 回归的门槛是：`naion_test` 的 166 个测试、`ccl_test` 和 `cpl_test` 全部通过。`test_csm_cross_language_vectors` 覆盖了跨语言向量。
+
+### 9.3 第 2 步的细节
+
+- 生成的代码只存在于临时目录里。进入仓库的只有 `naion448.h`。
+- 实施者运行上游的 `decaf_tables` 目标重新生成预计算表，并且把它与仓库里的表逐字节比较。
+- 完成标准还包括：MinGW 和 MSVC 编译时都没有警告。
+
+### 9.4 第 3 步的细节
+
+- `naion448.h` 在实现区定义提供方宏，然后包含 `csm_core.h`。
+- 实施者登记 `ccl.h`、`ccl.c` 和 `c/CMakeLists.txt`，并且新增 `c/test/test_naion448.c`。
+- 实施者生成测试向量，并且把它们写入 PROTOCOL.md。
+- 实施者同步 CLAUDE.md、BUILD.md、README.md 和 `ccl.h` 文件头的注释。
+
+## 十、风险和对策
+
+| 风险 | 影响 | 对策 |
+|---|---|---|
+| 448 位的运算在 32 位目标机器上过慢 | 每个包的签名、验签和密钥交换耗时增加 | 第 0 步先实测。暂定的门槛是：最慢的目标机器上单次验签不超过 20 ms。如果超过门槛，那么实施者必须停下来与用户商量。可选的提速手段是补上专用的平方函数 `gf_sqr`。 |
+| 验签路径的栈占用偏大 | 在小栈线程上验签时可能发生栈溢出 | 用 `-fstack-usage` 测量。如果超过 32 KB，那么把 wNAF 的预计算表改为由调用方提供缓冲区。 |
+| 重构 `naion.h` 引入回归 | 现有的 naion 用户受影响 | 重构与新增功能分开提交。现有的 166 个测试和跨语言向量作为回归门槛。 |
+| 新旧节点的包互相无法识别 | 迁移期间的配置错误导致通信失败 | 两种包的长度区间有重叠，所以不能靠长度区分。迁移时使用不同的端口，或者由应用层的版本号区分。 |
+| 载荷上限变小 | 接近旧上限的应用载荷放不进一个包 | 应用层需要确认客户端→服务端的单包载荷不超过 781 字节。 |
+| Go 和 Python 的实现尚未同步 | 这两种实现无法解开 naion448 的包 | PROTOCOL.md 明确标注这一点。在同步完成之前，naion448 不能用在需要与这两种实现互通的节点上。 |
+| “Curve448 是安全的”只是推断 | 安全预期可能落空 | 文档如实写明这一判断的来源和性质。长期方案仍然是后量子算法。 |
+| 移植时破坏常量时间性质 | 私钥可能通过时间侧信道泄露 | 原样保留上游的控制流程。代码审查时逐个核对涉及私钥的分支和访存。后续可以用专门的工具做一次检查。 |
+| MSVC（v141_xp）的 C 方言差异 | 编译失败 | 代码保持纯 C，不使用 `__attribute__` 等编译器扩展。第 0 步和第 2 步都在 MSVC 上验证。 |
+
+## 十一、影响面和需要同步的文档
+
+### 11.1 对应用层的影响
+
+- 客户端→服务端的单包载荷上限从 880 字节降到 781 字节（派生 nonce 模式）。
+- 新旧两种变体的包互不兼容。应用层需要选择变体，并且在迁移期区分两种节点。
+
+### 11.2 对 C++ 层的影响
+
+- `cpp/naion/naion.hpp` 全部通过宏取得尺寸。它继续封装 naion，所以它不受影响。
+- `cpp/naion/cert.hpp` 把公钥尺寸（32）和签名尺寸（64）写死，并且它检查 Ed25519 的 OID。`cpp/plugins.hpp` 和 `cpp/utility/config.hpp` 直接调用 `naion_sign_ed25519_verify_detached`。本期不改动这三个文件。
+
+### 11.3 对 Go 和 Python 实现的影响
+
+Go 和 Python 的改造不纳入本次工作。为了给后续工作留下依据，这里记录已经核实的事实：
+
+- Go 的标准库 `crypto/ecdh` 只支持 P-256、P-384、P-521 和 X25519，并且 Go 的标准库没有 Ed448。Go 需要引入 Cloudflare 的 CIRCL（`sign/ed448` 和 `dh/x448`）。
+- Python 现在使用的 PyNaCl 不支持 Ed448 和 X448。Python 需要换成 `cryptography`（Ed448 从 2.6 版开始支持，X448 从 2.5 版开始支持）。
+- 两种语言都需要手写 5.3 的公钥转换公式和 6.3 的密钥派生。
+
+### 11.4 需要同步的文档
+
+| 文档 | 需要同步的内容 |
+|---|---|
+| `c/naion/PROTOCOL.md` | 新增“curve448 变体”一节，内容包括算法、尺寸表、密钥派生函数和测试向量。 |
+| `c/naion/CLAUDE.md` | 模块表增加 naion448。架构说明增加“CSM 引擎共用”和 Layer 5。 |
+| `BUILD.md` | 测试清单增加 `test_naion448.c`。 |
+| `README.md` | C 层的说明增加 naion448。 |
+| `c/ccl.h` | 文件头的清单增加 `naion/naion448.h`。 |
+
+## 十二、与 plan03 和 plan04 的关系
+
+- plan03（Layer 5，CSM-SESSION）的实现属于引擎的一部分，所以 naion448 自动获得 SESSION 层。
+- plan04（nonce 隐式化，状态是未实现）如果以后实施，它的改动应该落在 `csm_core.h` 里，这样两种变体同时受益。plan04 的线格式变化对两种变体都是破坏性变更，所以它的编译期开关在两种变体里都需要存在。
+
+## 十三、后续工作（不在本次范围内）
+
+1. Go 和 Python 实现的同步改造，依据见 11.3。
+2. naion448 的 C++ 封装 `cpp/naion/naion448.hpp`。有调用方需求时再做。
+3. 证书格式支持 Ed448（OID 是 1.3.101.113，定义在 RFC 8410）。
+4. 常量时间的辅助检查，例如 valgrind 插件或 dudect 类的工具。
+5. 64 位平台的优化域运算后端。性能成为瓶颈时再做。
+6. 后量子混合握手方案的可行性研究。
+
+## 十四、参考
+
+- libdecaf：[SourceForge 项目页](https://sourceforge.net/projects/ed448goldilocks)；[镜像仓库](https://github.com/potatosalad/ed448goldilocks)的分支 `features-20261025-v1.0.5`，提交 `a63abfb5ee16ec9a37ab40c302be70e7a5e576c0`。
+- Decaf 论文：[Decaf: Eliminating cofactors through point compression](https://eprint.iacr.org/2015/673)。
+- [RFC 7748](https://www.rfc-editor.org/info/rfc7748)：X25519 和 X448。
+- [RFC 8032](https://www.rfc-editor.org/info/rfc8032)：Ed25519 和 Ed448。
+- [RFC 8410](https://www.rfc-editor.org/info/rfc8410)：Ed448 和 X448 的算法标识符。
+- FIPS 202：SHA-3 标准和 SHAKE 函数。
+- SHAKE256 的测试向量：[NIST CAVP 的 Secure Hashing 页面](https://csrc.nist.gov/projects/cryptographic-algorithm-validation-program/secure-hashing)。
+- NSA 通告（本网络无法直接访问）：[CSA: Immediate Actions to Push Toward PQC](https://media.defense.gov/2026/Dec/01/2004039413/-1/-1/0/CSA_Immediate_Actions_Push_Toward_PQC.PDF)；[NSA 新闻稿](https://www.nsa.gov/Press-Room/Press-Releases-Statements/Press-Release-View/Article/4662430/nsa-advises-immediate-transition-to-post-quantum-cryptography-to-protect-nation)；[三方联合声明](https://www.nsa.gov/Press-Room/Press-Releases-Statements/Press-Release-View/article/4662453/joint-statement-from-oncd-nsa-and-cisa-on-recent-advances-in-cryptographic-and)。
+- [九家公司的联合声明](https://www.anthropic.com/news/joint-statement-post-quantum-cryptography)。
+- 二手分析：[Filippo Valsorda](https://words.filippo.io/nsa-advisory)；[Bruce Schneier](https://www.schneier.com/blog/archives/2026/12/nsa-urging-transition-to-post-quantum-cryptography.html)；[Cloudflare](https://blog.cloudflare.com/pq-is-still-safe)。
+- 跨语言库：[CIRCL sign/ed448](https://pkg.go.dev/github.com/cloudflare/circl/sign/ed448)；[CIRCL dh/x448](https://pkg.go.dev/github.com/cloudflare/circl/dh/x448)；[cryptography Ed448](https://cryptography.io/en/latest/hazmat/primitives/asymmetric/ed448/)；[cryptography X448](https://cryptography.io/en/latest/hazmat/primitives/asymmetric/x448/)。
+
+## 附录 A：从 libdecaf 移植的函数清单
+
+下面的清单以提交 `a63abfb` 的模板文件为准。清单里的函数名省略了上游的前缀宏。
+
+这份清单是计划保留的集合。裁剪之后实际保留的集合以生成的具体代码为准，实施者在第 2 步完成后更新本附录。
+
+| 部分 | 保留的函数 |
+|---|---|
+| 域运算（`f_field.tmpl.h`、`f_generic.tmpl.c`、`f_arithmetic.c`、`arch_32/f_impl.*`） | `gf_copy`、`gf_add_RAW`、`gf_sub_RAW`、`gf_bias`、`gf_weak_reduce`、`gf_strong_reduce`、`gf_add`、`gf_sub`、`gf_mul`、`gf_mulw_unsigned`、`gf_sqr`、`gf_isr`、`gf_eq`、`gf_lobit`、`gf_serialize`、`gf_deserialize`，以及常量 `MODULUS`、`ZERO`、`ONE` |
+| 域运算辅助函数（`include/field.h`） | `gf_sqrn`、`gf_add_nr`、`gf_sub_nr`、`gf_mulw`、`gf_cond_neg`、`gf_cond_swap`、`gf_cond_sel` |
+| 域运算辅助函数（`decaf.tmpl.c` 的开头部分） | `gf_invert`，以及常量 `point_identity` |
+| 标量运算（`scalar.tmpl.c`） | `sc_subx`、`sc_montmul`、`sc_montsqr`、`scalar_decode_short`、`scalar_mul`、`scalar_add`、`scalar_sub`、`scalar_decode`、`scalar_decode_long`、`scalar_encode`、`scalar_halve`、`scalar_destroy`、`scalar_copy`，以及常量 `sc_p` 和 `MONTGOMERY_FACTOR` |
+| 点运算（`decaf.tmpl.c`） | `point_add`、`point_sub`、`point_double`、`point_negate`、`point_eq`、`cond_neg_niels`、`pt_to_pniels`、`pniels_to_pt`、`niels_to_pt`、`add_niels_to_pt`、`sub_niels_from_pt`、`add_pniels_to_pt`、`sub_pniels_from_pt`、`constant_time_lookup_niels`、`precomputed_scalarmul`、`recode_wnaf`、`prepare_wnaf_table`、`precompute_wnafs`、`base_double_scalarmul_non_secret`、`point_destroy` |
+| Ed448 编码（`decaf.tmpl.c`） | `point_mul_by_ratio_and_encode_like_eddsa`、`point_decode_like_eddsa_and_mul_by_ratio` |
+| X448（`decaf.tmpl.c`） | `decaf_x448`（蒙哥马利梯子）、`decaf_ed448_convert_public_key_to_x448` |
+| Ed448（`eddsa.tmpl.c`） | `clamp`、`hash_init_with_dom`、`decaf_ed448_sign_internal`、`decaf_ed448_verify`、`decaf_ed448_derive_public_key`、`decaf_ed448_convert_private_key_to_x448` |
+| 预计算表（`decaf_tables.c`） | `point_base`、`precomputed_base_as_fe`、`precomputed_wnaf_as_fe` |
+| SHAKE256（`shake.c` 和 Keccak 置换） | 只保留 SHAKE256 这一个实例，并且重写为简洁的可移植 C 代码 |
+
+上游的版本要求在构建时运行生成器，而本方案只运行它一次，然后保存生成结果。
+
+## 附录 B：实施记录
+
+实施者在实施过程中填写本附录。
+
+### B.1 第 0 步的基线数字
+
+（待填写：机器配置、编译器版本、Ed448 签名、Ed448 验签、X448 的耗时，以及 naion 对照数字。）
+
+### B.2 实施过程中的决定
+
+（待填写。）
