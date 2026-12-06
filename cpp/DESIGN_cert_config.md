@@ -550,7 +550,10 @@ signature = Ed25519(链叶子的私钥, header_b64 + "." + payload_b64)
 
 ## 11. 不做的事
 
-- **算法**：不做 Ed25519 以外的算法。
+- **算法**：不做 Ed25519 和 Ed448 以外的算法；两个版本不混用（Ed448 版见
+  `c/naion/plan07.md`，2026-12 落地：cert/config 拆成 `cert_core.hpp`/`config_core.hpp`
+  类模板，接口层 `cert.hpp`/`cert448.hpp`、`config.hpp`/`config448.hpp`，Ed25519 行为
+  逐字节不变）。
 - **证书**：不做 CA 标志、keyUsage 等策略检查，不做 CRL，不做超过 16 张的链。
 - **PEM**：不做 `PUBLIC KEY` PEM、OpenSSH 或裸私钥格式、文件读写。
 - **令牌**：不做 JWS 的一般形式（`alg` 不是 `EdDSA` 的、不带 `x5c` 的），不做 JWE 加密，payload 不做 DER 化。
@@ -589,6 +592,8 @@ Linux（`client/ifw/client/linux/cpp/`）：
 > **cert_demo（2026-11-28 追加）**：`demo/cert_demo.cpp` 把整条流程跑给命令行看——根密钥（存在则 PEM 载入、否则生成）→ 自签根证书 → 中间证书 → 链（DER/PEM 往返）→ 设备 CSR → CA 从请求签发 → 中间证书签发配置令牌 → 根公钥验证 → 三个反面例（R6/R4/R8）。产物（root.key/root.crt/intermediate.key/intermediate.crt/chain.crt/device.csr/device.crt/config.jwt）写在运行目录；cpl 的 CMake 与 Windows 客户端的 CMake 都有 `cert_demo` 目标，`run-musl-tests.sh` 在 cpl_test 之后运行它。已用 openssl 交叉验证：`openssl verify -CAfile root.crt intermediate.crt` 通过。
 >
 > **CSR（2026-11-29 追加）**：`cert.hpp` 增加 `CertificateRequest`（PKCS#10，RFC 2986）——客户端 `Create` 生成请求并自签（密钥持有证明，愿望扩展走 extensionRequest 属性），服务端 `FromDer`/`FromPem` 严格解析、`Verify` 验证明、`Template()` 交由 CA 补全后 `Certificate::Issue` 签发。与 Go `x509.ParseCertificateRequest` 和 `openssl req -verify` 互通（已交叉验证：自签名 verify OK、Requested Extensions 正确、三级链 verify OK）。ifw 客户端据此可以向服务器请求设备证书。
+>
+> **Ed448（2026-12-07 追加，plan07）**：证书与令牌模块按变体表拆成核心（`cert_core.hpp`、`config_core.hpp`）加两个接口层（Ed25519 的 `cert.hpp`/`config.hpp` 行为逐字节不变，新增 `cert448.hpp`/`config448.hpp`）。向量由 `test/gen_cert448_vectors.sh` 用 OpenSSL 3.4+ 生成（Go 标准库没有 Ed448）；`Issue` 与 OpenSSL 的 Ed448 证书逐字节相同（SKID/AKID 是公钥的 SHA-1）。详见 `c/naion/plan07.md` 及其附录 C。
 
 cpl 的改动流程不变：子模块内修改，跑两套 cpl 测试（musl、v141_xp），子模块内提交并 push，回父仓库 `git add client/cpl` 更新指针。
 

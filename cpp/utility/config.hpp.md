@@ -3,6 +3,11 @@
 签名配置令牌：载荷（payload）由应用定义的 JWT。cpl 不知道"配置"长什么样，应用用
 `IConfig` 描述它；令牌外壳（三段式、证书链、签名、时间）是本模块的事。
 
+本文件是 `config_core.hpp` 的 **Ed25519 接口层**（plan07）：`Jwt` 是核心里的类模板，
+这里定义变体表并恢复平名。Ed448 的对应层是 `config448.hpp`（见 `config448.hpp.md`），
+`alg` 写 `"EdDSA"`、只接受 `"EdDSA"`；Ed448 版写 `"Ed448"`、接受 `"Ed448"` 和
+`"EdDSA"`。`IConfig` 等与算法无关的类型留在 `cpl::config`。
+
 ## 三个角色
 
 - **`IConfig`（接口，应用实现）**：`FromPayload` 吸收一份通过了全部检查的载荷；
@@ -57,4 +62,5 @@ R7 空缺是历史编号，保留以兼容日志与测试。第一条被违反�
 ## 模块约定
 
 不打开文件、不读时钟、纯函数；JSON 解析一律不抛异常（异常也在模块内兜住）。测试：
-`test/test_config.cpp`（含与 Go 生成的全部令牌向量的比对）。
+`test/test_config.cpp`（含与 Go 生成的全部令牌向量的比对；Ed448 版在
+`test/test_config448.cpp`）。

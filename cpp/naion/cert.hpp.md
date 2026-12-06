@@ -6,6 +6,10 @@ Ed25519 的 X.509 证书与 PKCS#8 私钥：内存里保存 DER，边界上进�
 能按模板签发。**不认识 JSON、JWT 和任何应用配置**——令牌外壳在
 `cpp/utility/config.hpp`。
 
+本文件是 `cert_core.hpp` 类模板的 **Ed25519 接口层**（plan07）：与算法无关的解析、
+签发、链检查都在核心里，这里定义变体表（算法标识、尺寸、密码学入口）并恢复平名。
+Ed448 的对应层是 `cert448.hpp`（见 `cert448.hpp.md`），行为与本层一一对应。
+
 DER 字节是唯一事实来源：对象的每个字段都是加载时从字节里切出的视图；`Der()` 返回
 存储的原始字节（从不重新序列化），读取器又拒绝一切非最短形式，所以解析不会让字节
 漂移。此文件不打开文件、不读时钟（调用方传入时间）、除 naion 的密码学外不调用任何
@@ -116,4 +120,4 @@ CertificationRequest ::= SEQUENCE {
 ## 依赖
 
 `cpp/base.hpp`、`cpp/naion/der.hpp`、`pem.hpp`、`naion.hpp`（签名/验签/密钥派生/
-`naion_memzero`/系统随机）。测试：`test/test_cert.cpp`。
+`naion_memzero`/系统随机）、`cert_core.hpp`（全部逻辑）。测试：`test/test_cert.cpp`。

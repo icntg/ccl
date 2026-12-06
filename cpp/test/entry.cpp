@@ -7,6 +7,13 @@
 // api.hpp must be included at global scope (not inside an anonymous namespace), otherwise the namespace cpl
 // defined inside it would be trapped in the anonymous namespace.
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
+// The SEH crash handler of doctest calls SetThreadStackGuarantee, which Windows
+// XP does not have (the loader refuses the whole program with 0xC0000139). The
+// v141_xp toolset defines _USING_V110_SDK71_; only that build leaves the crash
+// handler out, so the suite runs on XP as well.
+#if defined(_USING_V110_SDK71_)
+#define DOCTEST_CONFIG_NO_WINDOWS_SEH
+#endif
 #include "../vendor/doctest/doctest.hpp"
 
 #include "../naion/naion.hpp"

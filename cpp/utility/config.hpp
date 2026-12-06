@@ -19,10 +19,7 @@
 #include "../naion/base64.hpp"
 #include "../naion/cert.hpp"
 #include "../vendor/nlohmann/json/json.hpp"
-/* Keep the reason strings' origin at this header (see config_core.hpp). */
-#define CPL_CONFIG_ORIGIN "config.hpp"
 #include "config_core.hpp"
-#undef CPL_CONFIG_ORIGIN
 
 namespace cpl {
     namespace config {
@@ -41,6 +38,9 @@ namespace cpl {
             };
 
             static const char *Name() { return "config"; }
+
+            // The interface header the reason strings carry as their origin.
+            static const char *Origin() { return "config.hpp"; }
 
             // RFC 8037 writes "EdDSA" for both EdDSA algorithms; this
             // variant accepts only that name and writes only that name.

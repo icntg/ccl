@@ -21,10 +21,7 @@
 #include "../naion/naion448.hpp"
 #include "../naion/cert448.hpp"
 #include "../vendor/nlohmann/json/json.hpp"
-/* Keep the reason strings' origin at this header (see config_core.hpp). */
-#define CPL_CONFIG_ORIGIN "config448.hpp"
 #include "config_core.hpp"
-#undef CPL_CONFIG_ORIGIN
 
 namespace cpl {
     namespace config448 {
@@ -43,6 +40,9 @@ namespace cpl {
             };
 
             static const char *Name() { return "config448"; }
+
+            // The interface header the reason strings carry as their origin.
+            static const char *Origin() { return "config448.hpp"; }
 
             // Save writes the name of the algorithm; Load also accepts the
             // generic RFC 8037 name, which names Ed448 as well.
