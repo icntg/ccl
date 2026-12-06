@@ -143,11 +143,19 @@ enum {
 #define NAION448_CSM_COMPACT_MAX_SERVER_PAYLOAD_BYTES \
     NAION448_CSM_MAX_SERVER_PAYLOAD_BYTES_EX(NAION448_CSM_NONCE_DERIVED)
 
+/* The cached result of one pk -> x conversion (plan06 D5). */
+typedef struct naion448_csm_x_cache {
+    uint8_t x[naion448_x448_PUBLICKEYBYTES];
+    uint8_t source[naion448_sign_PUBLICKEYBYTES];
+    int valid;
+} naion448_csm_x_cache;
+
 typedef struct naion448_csm_client {
     uint8_t ed_seed[naion448_SEEDBYTES];
     uint8_t ed_secret_key[naion448_sign_SECRETKEYBYTES];
     uint8_t ed_public_key[naion448_sign_PUBLICKEYBYTES];
     uint8_t server_ed_public_key[naion448_sign_PUBLICKEYBYTES];
+    naion448_csm_x_cache server_x_cache;
 } naion448_csm_client;
 
 typedef struct naion448_csm_server {
@@ -155,6 +163,7 @@ typedef struct naion448_csm_server {
     uint8_t ed_secret_key[naion448_sign_SECRETKEYBYTES];
     uint8_t ed_public_key[naion448_sign_PUBLICKEYBYTES];
     uint8_t client_ed_public_key[naion448_sign_PUBLICKEYBYTES];
+    naion448_csm_x_cache client_x_cache;
     int client_public_key_initialized;
 } naion448_csm_server;
 
@@ -265,6 +274,7 @@ typedef struct naion448_csm_ca_client {
     uint8_t ed_public_key[naion448_sign_PUBLICKEYBYTES];
     uint8_t ca_ed_public_key[naion448_sign_PUBLICKEYBYTES];   /* built-in CA public key */
     uint8_t server_ed_public_key[naion448_sign_PUBLICKEYBYTES]; /* learnt from handshake */
+    naion448_csm_x_cache server_x_cache;
     int server_key_verified;
 } naion448_csm_ca_client;
 
@@ -274,6 +284,7 @@ typedef struct naion448_csm_ca_server {
     uint8_t ed_public_key[naion448_sign_PUBLICKEYBYTES];
     uint8_t ca_signature[naion448_sign_BYTES];                 /* precomputed: CA-sign(server_ed_pk) */
     uint8_t client_ed_public_key[naion448_sign_PUBLICKEYBYTES]; /* learnt from first CSM packet */
+    naion448_csm_x_cache client_x_cache;
     int client_key_verified;
 } naion448_csm_ca_server;
 

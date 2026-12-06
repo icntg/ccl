@@ -570,11 +570,21 @@ enum {
 #define NAION_CSM_COMPACT_MAX_SERVER_PAYLOAD_BYTES \
     NAION_CSM_MAX_SERVER_PAYLOAD_BYTES_EX(NAION_CSM_NONCE_DERIVED)
 
+/* The cached result of one pk -> x conversion (plan06 D5).  The engine
+ * refreshes it where a peer public key is written and reads it from the
+ * const encrypt path; a mismatch or an invalid entry recomputes. */
+typedef struct naion_csm_x_cache {
+    uint8_t x[naion_scalarmult_curve25519_BYTES];
+    uint8_t source[naion_sign_ed25519_PUBLICKEYBYTES];
+    int valid;
+} naion_csm_x_cache;
+
 typedef struct naion_csm_client {
     uint8_t ed_seed[naion_sign_ed25519_SEEDBYTES];
     uint8_t ed_secret_key[naion_sign_ed25519_SECRETKEYBYTES];
     uint8_t ed_public_key[naion_sign_ed25519_PUBLICKEYBYTES];
     uint8_t server_ed_public_key[naion_sign_ed25519_PUBLICKEYBYTES];
+    naion_csm_x_cache server_x_cache;
 } naion_csm_client;
 
 typedef struct naion_csm_server {
@@ -582,6 +592,7 @@ typedef struct naion_csm_server {
     uint8_t ed_secret_key[naion_sign_ed25519_SECRETKEYBYTES];
     uint8_t ed_public_key[naion_sign_ed25519_PUBLICKEYBYTES];
     uint8_t client_ed_public_key[naion_sign_ed25519_PUBLICKEYBYTES];
+    naion_csm_x_cache client_x_cache;
     int client_public_key_initialized;
 } naion_csm_server;
 
@@ -707,6 +718,7 @@ typedef struct naion_csm_ca_client {
     uint8_t ed_public_key[naion_sign_ed25519_PUBLICKEYBYTES];
     uint8_t ca_ed_public_key[naion_sign_ed25519_PUBLICKEYBYTES];   /* built-in CA public key */
     uint8_t server_ed_public_key[naion_sign_ed25519_PUBLICKEYBYTES]; /* learnt from handshake */
+    naion_csm_x_cache server_x_cache;
     int server_key_verified;
 } naion_csm_ca_client;
 
@@ -716,6 +728,7 @@ typedef struct naion_csm_ca_server {
     uint8_t ed_public_key[naion_sign_ed25519_PUBLICKEYBYTES];
     uint8_t ca_signature[naion_sign_ed25519_BYTES];                 /* precomputed: CA-sign(server_ed_pk) */
     uint8_t client_ed_public_key[naion_sign_ed25519_PUBLICKEYBYTES]; /* learnt from first CSM packet */
+    naion_csm_x_cache client_x_cache;
     int client_key_verified;
 } naion_csm_ca_server;
 

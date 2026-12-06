@@ -249,6 +249,35 @@ int NAION_CSM_SYM(init)(void) {
     return (naion_init() == 0) ? NAION_CSM_CONST(OK) : NAION_CSM_CONST(ERR_CRYPTO);
 }
 
+/* ---- pk -> x cache (plan06 D5) -------------------------------------- */
+
+/* Read-only use of the cache.  Encrypt takes const structs, so it never
+ * writes the cache; on a mismatch or an invalid entry it recomputes via
+ * the provider exactly where the old code called pk_to_x. */
+static int NAION_CSM_SYM(cached_pk_to_x)(
+    uint8_t *xpk,
+    const NAION_CSM_SYM(x_cache) *cache,
+    const uint8_t ed_pk[CSM_CORE_ED_PK_BYTES]) {
+    if (cache->valid &&
+        memcmp(cache->source, ed_pk, CSM_CORE_ED_PK_BYTES) == 0) {
+        memmove(xpk, cache->x, CSM_CORE_X_PK_BYTES);
+        return 0;
+    }
+    return NAION_CSM_PROV(pk_to_x)(xpk, ed_pk);
+}
+
+/* Refresh the cache where a peer public key is written (create / learn).
+ * A failed conversion just leaves the cache invalid. */
+static void NAION_CSM_SYM(fill_pk_to_x_cache)(
+    NAION_CSM_SYM(x_cache) *cache,
+    const uint8_t ed_pk[CSM_CORE_ED_PK_BYTES]) {
+    cache->valid = 0;
+    if (NAION_CSM_PROV(pk_to_x)(cache->x, ed_pk) == 0) {
+        memmove(cache->source, ed_pk, CSM_CORE_ED_PK_BYTES);
+        cache->valid = 1;
+    }
+}
+
 void NAION_CSM_SYM(client_wipe)(NAION_CSM_SYM(client) *client) {
     if (client != NULL) {
         naion_memzero(client, sizeof(*client));
@@ -278,7 +307,12 @@ int NAION_CSM_SYM(client_create)(
         client->ed_secret_key,
         client->ed_seed
     );
-    return (ret == 0) ? NAION_CSM_CONST(OK) : NAION_CSM_CONST(ERR_CRYPTO);
+    if (ret != 0) {
+        return NAION_CSM_CONST(ERR_CRYPTO);
+    }
+    NAION_CSM_SYM(fill_pk_to_x_cache)(&client->server_x_cache,
+                                      client->server_ed_public_key);
+    return NAION_CSM_CONST(OK);
 }
 
 int NAION_CSM_SYM(server_create)(
@@ -382,7 +416,8 @@ int NAION_CSM_SYM(client_encrypt_ex)(
         return NAION_CSM_CONST(ERR_BUFFER_TOO_SMALL);
     }
 
-    if (NAION_CSM_PROV(pk_to_x)(server_xpk, client->server_ed_public_key) != 0) {
+    if (NAION_CSM_SYM(cached_pk_to_x)(server_xpk, &client->server_x_cache,
+                                      client->server_ed_public_key) != 0) {
         goto __ERROR__;
     }
     if (NAION_CSM_PROV(x_keypair)(session_xpk, session_xsk) != 0) {
@@ -594,6 +629,8 @@ int NAION_CSM_SYM(server_decrypt_ex)(
     }
     memmove(server->client_ed_public_key, client_ed_public_key, CSM_CORE_ED_PK_BYTES);
     server->client_public_key_initialized = 1;
+    NAION_CSM_SYM(fill_pk_to_x_cache)(&server->client_x_cache,
+                                      server->client_ed_public_key);
     memmove(
         out_plaintext,
         opened_buf + CSM_CORE_ED_PK_BYTES,
@@ -652,7 +689,8 @@ int NAION_CSM_SYM(server_encrypt_ex)(
     if (out_packet_cap < NAION_CSM_SYM(server_encrypt_size_ex)(plaintext_len, nonce_mode)) {
         return NAION_CSM_CONST(ERR_BUFFER_TOO_SMALL);
     }
-    if (NAION_CSM_PROV(pk_to_x)(client_xpk, server->client_ed_public_key) != 0) {
+    if (NAION_CSM_SYM(cached_pk_to_x)(client_xpk, &server->client_x_cache,
+                                      server->client_ed_public_key) != 0) {
         goto __ERROR__;
     }
     if (NAION_CSM_PROV(x_keypair)(session_xpk, session_xsk) != 0) {
@@ -819,6 +857,8 @@ int NAION_CSM_SYM(ca_handshake_verify)(NAION_CSM_SYM(ca_client) *client,
     }
     memmove(client->server_ed_public_key, m1, CSM_CORE_ED_PK_BYTES);
     client->server_key_verified = 1;
+    NAION_CSM_SYM(fill_pk_to_x_cache)(&client->server_x_cache,
+                                      client->server_ed_public_key);
     return NAION_CSM_CONST(OK);
 }
 
@@ -874,6 +914,7 @@ int NAION_CSM_SYM(ca_client_encrypt_ex)(NAION_CSM_SYM(ca_client) *client,
     memmove(view.ed_secret_key, client->ed_secret_key, CSM_CORE_ED_SK_BYTES);
     memmove(view.ed_public_key, client->ed_public_key, CSM_CORE_ED_PK_BYTES);
     memmove(view.server_ed_public_key, client->server_ed_public_key, CSM_CORE_ED_PK_BYTES);
+    view.server_x_cache = client->server_x_cache;
     ret = NAION_CSM_SYM(client_encrypt_ex)(&view, plaintext, plaintext_len, out, out_cap, out_len,
                                            nonce_mode);
     naion_memzero(&view, sizeof(view));
@@ -906,6 +947,7 @@ int NAION_CSM_SYM(ca_client_decrypt_ex)(const NAION_CSM_SYM(ca_client) *client,
     memmove(view.ed_secret_key, client->ed_secret_key, CSM_CORE_ED_SK_BYTES);
     memmove(view.ed_public_key, client->ed_public_key, CSM_CORE_ED_PK_BYTES);
     memmove(view.server_ed_public_key, client->server_ed_public_key, CSM_CORE_ED_PK_BYTES);
+    view.server_x_cache = client->server_x_cache;
     ret = NAION_CSM_SYM(client_decrypt_ex)(&view, packet, packet_len, out, out_cap, out_len,
                                            nonce_mode);
     naion_memzero(&view, sizeof(view));
@@ -939,6 +981,7 @@ int NAION_CSM_SYM(ca_server_encrypt_ex)(const NAION_CSM_SYM(ca_server) *server,
     memmove(view.ed_public_key, server->ed_public_key, CSM_CORE_ED_PK_BYTES);
     memmove(view.client_ed_public_key, server->client_ed_public_key, CSM_CORE_ED_PK_BYTES);
     view.client_public_key_initialized = server->client_key_verified;
+    view.client_x_cache = server->client_x_cache;
     ret = NAION_CSM_SYM(server_encrypt_ex)(&view, plaintext, plaintext_len, out, out_cap, out_len,
                                            nonce_mode);
     naion_memzero(&view, sizeof(view));
@@ -966,11 +1009,13 @@ int NAION_CSM_SYM(ca_server_decrypt_ex)(NAION_CSM_SYM(ca_server) *server,
     memmove(view.ed_public_key, server->ed_public_key, CSM_CORE_ED_PK_BYTES);
     memmove(view.client_ed_public_key, server->client_ed_public_key, CSM_CORE_ED_PK_BYTES);
     view.client_public_key_initialized = server->client_key_verified;
+    view.client_x_cache = server->client_x_cache;
     ret = NAION_CSM_SYM(server_decrypt_ex)(&view, packet, packet_len, out, out_cap, out_len,
                                            nonce_mode);
     /* Reflect any client key learnt from the first packet back to the CA server. */
     memmove(server->client_ed_public_key, view.client_ed_public_key, CSM_CORE_ED_PK_BYTES);
     server->client_key_verified = view.client_public_key_initialized;
+    server->client_x_cache = view.client_x_cache;
     naion_memzero(&view, sizeof(view));
     return ret;
 }
