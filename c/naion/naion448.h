@@ -65,14 +65,17 @@ int32_t naion448_sign(uint8_t sig[naion448_sign_BYTES],
                       const naion448_keypair *kp,
                       const uint8_t *msg, size_t len);
 
-/* Strict Ed448 verification: canonical A and R, S < L, [S]B = R + [k]A. */
+/* Ed448 verification: canonical A and R, S < L, no small-order A or R, then
+ * the cofactored equation (the comparison runs on the 4-isogenous internal
+ * curve, which is equivalent to [4]([S]B) = [4](R + [k]A); RFC 8032 allows
+ * this form). */
 int32_t naion448_sign_verify(const uint8_t sig[naion448_sign_BYTES],
                              const uint8_t pk[naion448_sign_PUBLICKEYBYTES],
                              const uint8_t *msg, size_t len);
 
 /* Convert an Ed448 identity key to X448.  The public-key conversion first
  * validates the Ed448 point and fails with NAION448_ERR_INVALID_KEY if it
- * is not a canonical curve point. */
+ * is not a canonical curve point or if it is a small-order point. */
 int32_t naion448_sign_pk_to_x448(uint8_t xpk[naion448_x448_PUBLICKEYBYTES],
                                  const uint8_t pk[naion448_sign_PUBLICKEYBYTES]);
 int32_t naion448_sign_sk_to_x448(uint8_t xsk[naion448_x448_SECRETKEYBYTES],
@@ -2007,7 +2010,44 @@ static void n448_ed448_sign_internal(
     n448_scalar_destroy(challenge_scalar);
 }
 
-/* Strict verification (public data only, variable time allowed). */
+/* True when the encoding is one of the small-order points of Ed448:
+ * y = 1 (identity), y = p - 1 (order 2) or y = 0 (order 4).  The sign bit
+ * is ignored: x = 0 for the first two, and both signs of x give order-4
+ * points when y = 0.  A signature under such a key proves nothing, so the
+ * byte comparison keeps the check independent of decoder behaviour. */
+static int n448_ed448_is_small_order(
+    const uint8_t encoded[naion448_sign_PUBLICKEYBYTES]) {
+    /* y = p - 1 = 2^448 - 2^224 - 2, little-endian, sign bit cleared. */
+    static const uint8_t y_pm1[naion448_sign_PUBLICKEYBYTES] = {
+        0xfe, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xfe, 0xff,
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00
+    };
+    uint8_t y[naion448_sign_PUBLICKEYBYTES];
+    unsigned i;
+    int y_is_zero, y_is_one;
+
+    memcpy(y, encoded, sizeof(y));
+    y[naion448_sign_PUBLICKEYBYTES - 1U] &= 0x7FU;   /* drop the sign bit */
+
+    y_is_zero = 1;
+    y_is_one = (y[0] == 1U);
+    for (i = 0; i < naion448_sign_PUBLICKEYBYTES; i++) {
+        y_is_zero &= (y[i] == 0U);
+        y_is_one &= (y[i] == ((i == 0U) ? 1U : 0U));
+    }
+    return y_is_zero || y_is_one ||
+           (memcmp(y, y_pm1, sizeof(y)) == 0);
+}
+
+/* Verification (public data only, variable time allowed).  It rejects
+ * non-canonical encodings, S >= L, and small-order A or R, then checks the
+ * cofactored equality: the comparison happens on the 4-isogenous internal
+ * curve, whose map has a 4-element kernel, which is the same as multiplying
+ * both sides of [S]B = R + [k]A by the cofactor 4 (RFC 8032 allows this). */
 static n448_mask_t n448_ed448_verify(
     const uint8_t signature[naion448_sign_BYTES],
     const uint8_t pubkey[naion448_sign_PUBLICKEYBYTES],
@@ -2019,12 +2059,12 @@ static n448_mask_t n448_ed448_verify(
     unsigned i;
 
     succ = n448_point_decode_like_eddsa_and_mul_by_ratio(pk_point, pubkey);
-    if (!succ) {
+    if (!succ || n448_ed448_is_small_order(pubkey)) {
         return 0;
     }
 
     succ = n448_point_decode_like_eddsa_and_mul_by_ratio(r_point, signature);
-    if (!succ) {
+    if (!succ || n448_ed448_is_small_order(signature)) {
         n448_point_destroy(pk_point);
         return 0;
     }
@@ -2119,10 +2159,11 @@ int32_t naion448_sign_pk_to_x448(uint8_t xpk[naion448_x448_PUBLICKEYBYTES],
     if (xpk == NULL || pk == NULL) {
         return NAION448_ERR_INVALID_ARGUMENT;
     }
-    /* Validate first: the public key must be a canonical curve point. */
+    /* Validate first: the public key must be a canonical curve point that
+     * is not of small order. */
     succ = n448_point_decode_like_eddsa_and_mul_by_ratio(scratch, pk);
     n448_point_destroy(scratch);
-    if (!succ) {
+    if (!succ || n448_ed448_is_small_order(pk)) {
         return NAION448_ERR_INVALID_KEY;
     }
     n448_ed448_convert_public_key_to_x448(xpk, pk);

@@ -1435,6 +1435,121 @@ static void test_naion448_csm_vectors(CuTest *tc) {
     naion_set_random_provider(NULL);
 }
 
+/* Vectors from the plan06 strictness experiment. */
+static const char vec_so_honest_pk[] =
+    "90b9eb6578fbe2632f7f03e238244d06359a69142ed81077430cc0bf41dd95e52b33eedb"
+    "6945779053111cb04eb7613d6ae5b10c0d81a2d880";
+static const char vec_so_honest_sig[] =
+    "da92d6a40fa08567390a5fc21b8e6429b11233f39ccc96e12b03806598fe13ba008576cd"
+    "3c5ba3a0a4541f04f6055cbd299c71e2334025dd80633ca65c975a6234b4c196c80326c8"
+    "623734d1ac3e82a9bde383244829b8e58ffa1c2a80621378f91f0a817678246210c271cd"
+    "fead8e822300";
+static const char vec_so_mixed_pk[] =
+    "6f46149a87041d9cd080fc1dc7dbb2f9ca6596ebd127ef88bcf33f40bd226a1ad4cc1124"
+    "96ba886faceee34fb1489ec2951a4ef3f27e5d2700";
+static const char vec_so_mixed_sig_even[] =
+    "da92d6a40fa08567390a5fc21b8e6429b11233f39ccc96e12b03806598fe13ba008576cd"
+    "3c5ba3a0a4541f04f6055cbd299c71e2334025dd805591389a159bf194ac40eea654cbc7"
+    "65a486f76673276dba43e621198b9778ab810f7792c55ecbd55932a6b0a4c5c453949478"
+    "f4ff22f43c00";
+static const char vec_so_mixed_sig_odd[] =
+    "00dc4424e6f714decb2cd28f2bfe996ea3fa832ce989b1c9dbc73b1ecd75809ef1074e61"
+    "c9d37931c4b5ecfdbe29c5cc73e1117514c752b2000db09b00bd0ad1953705936d8b85ce"
+    "76ef48b032b8ed5169defed06f7d02eb27535ad80fe7ca52a61d4b08031c0ad249708091"
+    "b9c80b0f0700";
+static const char vec_so_msg0[] =
+    "0000000000000000000000000000000000000000000000000000000000000000";
+static const char vec_so_msg1[] =
+    "0101010101010101010101010101010101010101010101010101010101010101";
+static const char vec_so_identity_pk[] =
+    "010000000000000000000000000000000000000000000000000000000000000000000000"
+    "000000000000000000000000000000000000000000";
+static const char vec_so_identity_sig[] =
+    "010000000000000000000000000000000000000000000000000000000000000000000000"
+    "000000000000000000000000000000000000000000000000000000000000000000000000"
+    "000000000000000000000000000000000000000000000000000000000000000000000000"
+    "000000000000";
+static const char vec_so_order2_pk[] =
+    "fefffffffffffffffffffffffffffffffffffffffffffffffffffffffeffffffffffffff"
+    "ffffffffffffffffffffffffffffffffffffffff00";
+static const char vec_so_order2_sig[] =
+    "fefffffffffffffffffffffffffffffffffffffffffffffffffffffffeffffffffffffff"
+    "ffffffffffffffffffffffffffffffffffffffff00000000000000000000000000000000"
+    "000000000000000000000000000000000000000000000000000000000000000000000000"
+    "000000000000";
+static const char vec_so_y0s0_pk[] =
+    "000000000000000000000000000000000000000000000000000000000000000000000000"
+    "000000000000000000000000000000000000000000";
+static const char vec_so_y0s0_sig[] =
+    "000000000000000000000000000000000000000000000000000000000000000000000000"
+    "000000000000000000000000000000000000000000000000000000000000000000000000"
+    "000000000000000000000000000000000000000000000000000000000000000000000000"
+    "000000000000";
+static const char vec_so_y0s1_pk[] =
+    "000000000000000000000000000000000000000000000000000000000000000000000000"
+    "000000000000000000000000000000000000000080";
+static const char vec_so_y0s1_sig[] =
+    "000000000000000000000000000000000000000000000000000000000000000000000000"
+    "000000000000000000000000000000000000000080000000000000000000000000000000"
+    "000000000000000000000000000000000000000000000000000000000000000000000000"
+    "000000000000";
+
+/* Fixed regression vectors for the verifier's strictness (plan06 4.3).
+ * A mixed-order key A' = A + T still verifies: the equation is cofactored
+ * and the key holder made the signature.  The small-order keys must be
+ * rejected; before the fix the two y = 0 keys accepted signatures that
+ * need no private key at all. */
+static void test_naion448_ed448_small_order(CuTest *tc) {
+    uint8_t msg[32], pk[57], sig[114], xpk[56];
+
+    CuAssertIntEquals(tc, 0, hex1(vec_so_msg0, msg, 32));
+    CuAssertIntEquals(tc, 0, hex1(vec_so_honest_pk, pk, 57));
+    CuAssertIntEquals(tc, 0, hex1(vec_so_honest_sig, sig, 114));
+    CuAssertIntEquals(tc, NAION448_OK,
+                      naion448_sign_verify(sig, pk, msg, sizeof(msg)));
+
+    /* Mixed-order public key: both challenge parities verify.  The even
+     * case carries the 0x00 message, the odd case the 0x01 message. */
+    CuAssertIntEquals(tc, 0, hex1(vec_so_mixed_pk, pk, 57));
+    CuAssertIntEquals(tc, 0, hex1(vec_so_mixed_sig_even, sig, 114));
+    CuAssertIntEquals(tc, NAION448_OK,
+                      naion448_sign_verify(sig, pk, msg, sizeof(msg)));
+    CuAssertIntEquals(tc, 0, hex1(vec_so_msg1, msg, 32));
+    CuAssertIntEquals(tc, 0, hex1(vec_so_mixed_sig_odd, sig, 114));
+    CuAssertIntEquals(tc, NAION448_OK,
+                      naion448_sign_verify(sig, pk, msg, sizeof(msg)));
+
+    /* Small-order public keys with R the same point and S = 0: these
+     * signatures are forged without any private key and must fail. */
+    CuAssertIntEquals(tc, 0, hex1(vec_so_y0s0_pk, pk, 57));
+    CuAssertIntEquals(tc, 0, hex1(vec_so_y0s0_sig, sig, 114));
+    CuAssertIntEquals(tc, NAION448_ERR_VERIFY,
+                      naion448_sign_verify(sig, pk, msg, sizeof(msg)));
+    CuAssertIntEquals(tc, NAION448_ERR_INVALID_KEY,
+                      naion448_sign_pk_to_x448(xpk, pk));
+
+    CuAssertIntEquals(tc, 0, hex1(vec_so_y0s1_pk, pk, 57));
+    CuAssertIntEquals(tc, 0, hex1(vec_so_y0s1_sig, sig, 114));
+    CuAssertIntEquals(tc, NAION448_ERR_VERIFY,
+                      naion448_sign_verify(sig, pk, msg, sizeof(msg)));
+    CuAssertIntEquals(tc, NAION448_ERR_INVALID_KEY,
+                      naion448_sign_pk_to_x448(xpk, pk));
+
+    CuAssertIntEquals(tc, 0, hex1(vec_so_identity_pk, pk, 57));
+    CuAssertIntEquals(tc, 0, hex1(vec_so_identity_sig, sig, 114));
+    CuAssertIntEquals(tc, NAION448_ERR_VERIFY,
+                      naion448_sign_verify(sig, pk, msg, sizeof(msg)));
+    CuAssertIntEquals(tc, NAION448_ERR_INVALID_KEY,
+                      naion448_sign_pk_to_x448(xpk, pk));
+
+    CuAssertIntEquals(tc, 0, hex1(vec_so_order2_pk, pk, 57));
+    CuAssertIntEquals(tc, 0, hex1(vec_so_order2_sig, sig, 114));
+    CuAssertIntEquals(tc, NAION448_ERR_VERIFY,
+                      naion448_sign_verify(sig, pk, msg, sizeof(msg)));
+    CuAssertIntEquals(tc, NAION448_ERR_INVALID_KEY,
+                      naion448_sign_pk_to_x448(xpk, pk));
+}
+
 /* ------------------------------------------------------------------------- */
 /* Suite                                                                     */
 /* ------------------------------------------------------------------------- */
@@ -1448,6 +1563,7 @@ CuSuite *TestNaion448Suite(void) {
     SUITE_ADD_TEST(suite, test_naion448_ed448_negative);
     SUITE_ADD_TEST(suite, test_naion448_ed448_s_bound);
     SUITE_ADD_TEST(suite, test_naion448_ed448_bad_points);
+    SUITE_ADD_TEST(suite, test_naion448_ed448_small_order);
     SUITE_ADD_TEST(suite, test_naion448_x448_vectors);
     SUITE_ADD_TEST(suite, test_naion448_x448_iteration);
     SUITE_ADD_TEST(suite, test_naion448_x448_negative);
