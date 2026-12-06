@@ -60,6 +60,13 @@ typedef struct naion448_keypair {
 int32_t naion448_sign_keypair(naion448_keypair *kp,
                               const uint8_t seed[naion448_SEEDBYTES]);
 
+/* RFC 8032 secret key (the 57 octets that a PKCS#8 file stores) -> Ed448
+ * key pair.  Every sequence of 57 octets is a valid secret key, so the only
+ * failure is a NULL pointer. */
+int32_t naion448_sign_sk_to_keypair(
+    naion448_keypair *kp,
+    const uint8_t secret_key[naion448_sign_SECRETKEYBYTES]);
+
 /* Deterministic Ed448 detached signature (RFC 8032, no prehash, no context). */
 int32_t naion448_sign(uint8_t sig[naion448_sign_BYTES],
                       const naion448_keypair *kp,
@@ -2139,6 +2146,17 @@ int32_t naion448_sign_keypair(naion448_keypair *kp,
     }
     n448_shake256_hash(kp->secret_key, naion448_sign_SECRETKEYBYTES, seed,
                        naion448_SEEDBYTES);
+    n448_ed448_derive_public_key(kp->public_key, kp->secret_key);
+    return NAION448_OK;
+}
+
+int32_t naion448_sign_sk_to_keypair(
+    naion448_keypair *kp,
+    const uint8_t secret_key[naion448_sign_SECRETKEYBYTES]) {
+    if (kp == NULL || secret_key == NULL) {
+        return NAION448_ERR_INVALID_ARGUMENT;
+    }
+    memcpy(kp->secret_key, secret_key, naion448_sign_SECRETKEYBYTES);
     n448_ed448_derive_public_key(kp->public_key, kp->secret_key);
     return NAION448_OK;
 }

@@ -243,6 +243,88 @@ static void test_naion448_ed448_deterministic(CuTest *tc) {
     }
 }
 
+static void test_naion448_ed448_sk_to_keypair(CuTest *tc) {
+    /* RFC 8032 7.4 vector 1: the secret key stored in a PKCS#8 file must
+     * derive the RFC public key and reproduce the RFC signature. */
+    {
+        uint8_t sk[57], pk[57], sig[114], msg[1023], got[114];
+        naion448_keypair kp;
+        const int len = test_naion448_ed448_meta[0][0];
+        CuAssertIntEquals(tc, 0,
+                          hex1(test_naion448_vectors_ed448[0], sk, 57));
+        CuAssertIntEquals(tc, 0,
+                          hex1(test_naion448_vectors_ed448[1], pk, 57));
+        CuAssertIntEquals(tc, 0,
+                          hex1(test_naion448_vectors_ed448[2], sig, 114));
+        CuAssertIntEquals(tc, 0,
+                          hex1(test_naion448_vectors_ed448[3], msg,
+                               (size_t) len));
+        CuAssertIntEquals(tc, NAION448_OK,
+                          naion448_sign_sk_to_keypair(&kp, sk));
+        assert_bytes(tc, pk, kp.public_key, 57);
+        CuAssertIntEquals(tc, NAION448_OK,
+                          naion448_sign(got, &kp, msg, (size_t) len));
+        assert_bytes(tc, sig, got, 114);
+    }
+
+    /* The OpenSSL interoperability key of plan07 appendix B: the secret key
+     * is SHAKE256(SHA-256("cpl-cert-vectors/ed448/root"))[0..57), the
+     * message is the literal 22 octets "header_b64.payload_b64".  Both the
+     * public key and the signature match OpenSSL byte for byte. */
+    {
+        static const char *sk_hex =
+            "ea9e1d2b3a089a025270442cf3a774e74de8dde4a36ef0ec4e3f8c8b0ae84b"
+            "0d4e2979e95d7a51ee5ac800d515c53f7a691c2ab1babff6cfb7";
+        static const char *pk_hex =
+            "054df38d34042e0356e3da886949f354b9a0d684d4028908d652480bdbeeeab"
+            "76f88eb0cb3a6d83f11b6ad2b5d8104ac9157199a6567538e80";
+        static const char *sig_hex =
+            "49c932ea644274e691aaebe689fdd87fdd657f8110e8c8dca49761603ac3d3a0"
+            "936833aca61a3ce829d51e157e0952eca8ec41387666ac4c80"
+            "e086ed88dd2603da7eeb963d141c9d89143ea0c8367b8784f8cfdf4bf62ddc88"
+            "c144bee91cea30b172bb7fe855a07e99f089017abce9c53700";
+        uint8_t sk[57], pk[57], sig[114], got[114];
+        naion448_keypair kp;
+        CuAssertIntEquals(tc, 0, hex1(sk_hex, sk, 57));
+        CuAssertIntEquals(tc, 0, hex1(pk_hex, pk, 57));
+        CuAssertIntEquals(tc, 0, hex1(sig_hex, sig, 114));
+        CuAssertIntEquals(tc, NAION448_OK,
+                          naion448_sign_sk_to_keypair(&kp, sk));
+        assert_bytes(tc, pk, kp.public_key, 57);
+        CuAssertIntEquals(tc, NAION448_OK,
+                          naion448_sign(got, &kp,
+                                        (const uint8_t *) "header_b64.payload_b64",
+                                        22));
+        assert_bytes(tc, sig, got, 114);
+    }
+
+    /* 1000 random seeds: deriving from the stored secret key must round-trip
+     * to the same public key. */
+    {
+        naion448_keypair kp, kp2;
+        uint8_t seed[32];
+        int i;
+        for (i = 0; i < 1000; i++) {
+            prng(seed, sizeof(seed), 9000 + (uint64_t) i);
+            CuAssertIntEquals(tc, NAION448_OK, naion448_sign_keypair(&kp, seed));
+            CuAssertIntEquals(tc, NAION448_OK,
+                              naion448_sign_sk_to_keypair(&kp2, kp.secret_key));
+            CuAssertTrue(tc, memcmp(kp.public_key, kp2.public_key, 57) == 0);
+        }
+    }
+
+    /* NULL arguments. */
+    {
+        naion448_keypair kp;
+        uint8_t sk[57];
+        prng(sk, sizeof(sk), 9999);
+        CuAssertIntEquals(tc, NAION448_ERR_INVALID_ARGUMENT,
+                          naion448_sign_sk_to_keypair(NULL, sk));
+        CuAssertIntEquals(tc, NAION448_ERR_INVALID_ARGUMENT,
+                          naion448_sign_sk_to_keypair(&kp, NULL));
+    }
+}
+
 static void test_naion448_ed448_negative(CuTest *tc) {
     uint8_t seed[32], msg[8];
     naion448_keypair kp, other;
@@ -1560,6 +1642,7 @@ CuSuite *TestNaion448Suite(void) {
     SUITE_ADD_TEST(suite, test_naion448_shake256);
     SUITE_ADD_TEST(suite, test_naion448_ed448_vectors);
     SUITE_ADD_TEST(suite, test_naion448_ed448_deterministic);
+    SUITE_ADD_TEST(suite, test_naion448_ed448_sk_to_keypair);
     SUITE_ADD_TEST(suite, test_naion448_ed448_negative);
     SUITE_ADD_TEST(suite, test_naion448_ed448_s_bound);
     SUITE_ADD_TEST(suite, test_naion448_ed448_bad_points);
