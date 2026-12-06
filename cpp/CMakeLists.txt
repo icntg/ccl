@@ -30,6 +30,7 @@ set(CPL_TEST_SOURCES
     test/test_strings.cpp
     test/test_crypto.cpp
     test/test_naion.cpp
+    test/test_naion448.cpp
     test/test_plugins.cpp
     test/test_plugins_package.cpp
     test/test_plugin_loader.cpp
