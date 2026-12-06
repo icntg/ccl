@@ -200,12 +200,21 @@ PAYLOAD_NOCFG='{"exp":1800604800,"group":"default","iat":1799996400,"serial":42}
 PAYLOAD_EXTRA='{"config":{"detect":true,"heartbeat_interval":1800,"illegal_adapter_keywords":["vpn","tap"],"server":"udp://192.0.2.10:53"},"exp":1800604800,"group":"default","iat":1799996400,"nested":{"list":[1,"two",false]},"serial":42,"to":"00"}'
 TAMPERED=$(printf '%s' "$PAYLOAD_OK" | sed 's/"serial":42/"serial":43/')
 
-hdr() { # alg x5c-base64 (empty: no x5c) -> header json
-    if [ -n "$2" ]; then
-        printf '{"alg":"%s","kid":"ifw-config-ca-1","typ":"JWT","x5c":["%s"]}' "$1" "$2"
-    else
-        printf '{"alg":"%s","typ":"JWT"}' "$1"
+hdr() { # alg x5c items... -> header json; every non-empty x5c argument
+        # becomes one element of the array, no argument means no x5c
+    alg=$1
+    shift
+    x5c=''
+    for item in "$@"; do
+        [ -n "$item" ] || continue
+        x5c="$x5c\"$item\","
+    done
+    if [ -z "$x5c" ]; then
+        printf '{"alg":"%s","typ":"JWT"}' "$alg"
+        return
     fi
+    x5c=${x5c%,}
+    printf '{"alg":"%s","kid":"ifw-config-ca-1","typ":"JWT","x5c":[%s]}' "$alg" "$x5c"
 }
 
 make_jwt() { # out-file header-json payload-text signer-prefix
@@ -242,7 +251,7 @@ TAMPERED_PAY64=$(b64url_text "$TAMPERED")
 VALID_HDR64=$(cut -d. -f1 jwtValid.jwt)
 VALID_SIG64=$(cut -d. -f3 jwtValid.jwt)
 printf '%s.%s.%s' "$VALID_HDR64" "$TAMPERED_PAY64" "$VALID_SIG64" > jwtTampered.jwt
-make_jwt jwtTwoCerts.jwt "$(hdr Ed448 "$VALID_X5C,$EXPIRED_X5C")" "$PAYLOAD_OK" inter
+make_jwt jwtTwoCerts.jwt "$(hdr Ed448 "$VALID_X5C" "$EXPIRED_X5C")" "$PAYLOAD_OK" inter
 make_jwt jwtHs256.jwt "$(hdr HS256 "$VALID_X5C")" "$PAYLOAD_OK" inter
 make_jwt jwtNoX5c.jwt "$(hdr Ed448 '')" "$PAYLOAD_OK" inter
 make_jwt jwtNoConfig.jwt "$(hdr Ed448 "$VALID_X5C")" "$PAYLOAD_NOCFG" inter

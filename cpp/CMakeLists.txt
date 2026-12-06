@@ -41,6 +41,7 @@ set(CPL_TEST_SOURCES
     test/test_cert.cpp
     test/test_cert448.cpp
     test/test_config.cpp
+    test/test_config448.cpp
     test/test_warnwire.cpp
 )
 
