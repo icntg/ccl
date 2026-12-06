@@ -45,7 +45,7 @@ ctest --test-dir build --output-on-failure
 | 路径 | 内容 |
 |---|---|
 | `c/` | C 层：各个头文件和入口 `ccl.c`。这一层可以单独构建 |
-| `c/naion/` | `naion.h`、`naion448.h`、共享的 CSM 引擎 `csm_core.h`、`PROTOCOL.md` 和 C 测试 |
+| `c/naion/` | `naion.h`、`naion448.h`、共享的 CSM 引擎 `csm_core.h`、`PROTOCOL.md` 和 C 测试（含基准程序 `naion_bench`，它不是 ctest；每行约 0.4 秒，用 `--target naion_bench` 构建） |
 | `cpp/` | C++ 层：`base.hpp`、`strings.hpp`、`crypto.hpp`、`net.hpp`、`plugins.hpp` 等，`win32/`、`posix/`、`utility/` |
 | `cpp/naion/` | naion、base64、cert、der、pem 的 C++ 头文件 |
 

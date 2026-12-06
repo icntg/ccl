@@ -53,3 +53,11 @@ if(WIN32)
     target_link_libraries(naion_test PRIVATE advapi32)
 endif()
 add_test(NAME naion_test COMMAND naion_test)
+
+# naion_bench: the permanent micro-benchmark of naion against naion448.
+# Not a ctest: each row runs for about 0.4 s.
+add_executable(naion_bench naion/test/bench_naion.c)
+target_include_directories(naion_bench PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/naion)
+if(WIN32)
+    target_link_libraries(naion_bench PRIVATE advapi32)
+endif()
