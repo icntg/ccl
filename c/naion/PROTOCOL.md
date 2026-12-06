@@ -13,6 +13,11 @@ CSM 有两种部署形态，对应 naion 的 Layer 3 与 Layer 4：
 - **CSM（Layer 3）**：Client 预先持有 Server 的 Ed25519 公钥。这是本文档后续描述的基础包协议。
 - **CSM-CA（Layer 4）**：Client 只持有一个内置 CA 公钥，通过一次握手从服务端获得经 CA 签名的 Server 公钥（见末尾「CA 握手」一节），握手后即复用 Layer 3 的包格式。
 
+实现说明：`naion.h` 与 `naion448.h` 里的 CSM 状态结构体（`naion_csm_client` 等）
+不属于线格式。它们带有 pk→x 转换的缓存成员（plan06 D5），布局随实现演进，序列化的
+只有本文档定义的包。直接改写结构体里的对端公钥字段是允许的：缓存会检测到不一致并
+重新计算。
+
 ## 概览
 
 信任模型：

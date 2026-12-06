@@ -45,7 +45,8 @@ ctest --test-dir build --output-on-failure
 | 路径 | 内容 |
 |---|---|
 | `c/` | C 层：各个头文件和入口 `ccl.c`。这一层可以单独构建 |
-| `c/naion/` | `naion.h`、`naion448.h`、共享的 CSM 引擎 `csm_core.h`、`PROTOCOL.md` 和 C 测试（含基准程序 `naion_bench`，它不是 ctest；每行约 0.4 秒，用 `--target naion_bench` 构建） |
+| `c/naion/` | `naion.h`、`naion448.h`、25519 底层实现 `curve25519_core.h`（`naion.h` 内部包含）、共享的 CSM 引擎 `csm_core.h`、`PROTOCOL.md` 和 C 测试（含基准程序 `naion_bench`，它不是 ctest；每行约 0.4 秒，用 `--target naion_bench` 构建） |
+| `c/naion/tools/` | `gen_curve25519_tables.c`：重新生成 `curve25519_core.h` 内嵌的预计算表（平时不需要跑；输出的表必须与文件里的逐字节一致） |
 | `cpp/` | C++ 层：`base.hpp`、`strings.hpp`、`crypto.hpp`、`net.hpp`、`plugins.hpp` 等，`win32/`、`posix/`、`utility/` |
 | `cpp/naion/` | naion、base64、cert、der、pem 的 C++ 头文件 |
 
@@ -75,6 +76,10 @@ base32x 的编码和解码、ObjectId 的布局。三种语言的机器指纹（
 ```bat
 build_cl.bat
 ```
+
+注意：直接 `cl` 加 Windows 10 SDK 的 UCRT 头编译出的程序不能在 Windows XP 上运行
+（加载时 0xC0000139，入口点缺失）。面向 XP 请用上面的 v141_xp 工具集，或
+CMake `-G "Visual Studio 17 2022" -A Win32 -T v141_xp`。
 
 等价的手工步骤：
 
