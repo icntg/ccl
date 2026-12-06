@@ -89,9 +89,13 @@ namespace cpl {
                     == 0;
             }
 
-            // The PKCS#8 secret of Ed25519 is the seed itself.
-            static void FillSecret(Secret &secret, const Seed &seed, const SigningKey &) {
-                secret = seed;
+            // The PKCS#8 secret of Ed25519 is the seed itself. The stored
+            // input is a template parameter because the core passes the seed
+            // on the FromSeed path and the stored secret on the FromDer path;
+            // for Ed25519 the two types are the same.
+            template <class Stored>
+            static void FillSecret(Secret &secret, const Stored &stored, const SigningKey &) {
+                secret = stored;
             }
 
             static bool DeriveFromSecret(const Secret &secret, SigningKey &key,

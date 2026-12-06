@@ -162,8 +162,10 @@ sign_cert generalized root root generalized 0x1004 cpl-test-generalized-time-int
 "$OPENSSL" x509 -req -in cross.csr -CA root.crt -CAkey root.pem \
     -set_serial 0x1005 -not_before 260601000000Z -not_after 280601000000Z -days 4000 \
     -out ecdsa.crt 2>/dev/null
-# kValidCsr: a fresh request of the intermediate key.
-"$OPENSSL" req -new -key inter.pem -subj "/CN=cpl-test-device" -out valid.csr 2>/dev/null
+# kValidCsr: a fresh request of the intermediate key, in the DER form the
+# vectors carry.
+"$OPENSSL" req -new -key inter.pem -subj "/CN=cpl-test-device" \
+    -outform DER -out valid.csr 2>/dev/null
 
 for f in root otherroot valid expired notyet forged generalized ecdsa; do
     "$OPENSSL" x509 -in "$f.crt" -outform DER -out "$f.der" 2>/dev/null
@@ -185,7 +187,7 @@ fi
     || die 'the generalized-time intermediate does not verify under the root'
 "$OPENSSL" verify -no_check_time -CAfile root.crt ecdsa.crt >/dev/null 2>&1 \
     || die 'the cross-algorithm certificate does not verify under the root'
-"$OPENSSL" req -verify -in valid.csr -noout >/dev/null 2>&1 \
+"$OPENSSL" req -verify -in valid.csr -inform DER -noout >/dev/null 2>&1 \
     || die 'the certificate request does not verify'
 
 # ------------------------------------------------------------------ tokens --

@@ -1180,7 +1180,7 @@ namespace cpl {
                 if (!DerBitStringOctets(subjectPublicKey, &keyOctets, &keySize)) {
                     return CertError<Variant>("subject public key bit string is empty or has unused bits");
                 }
-                // The subject public key must have the size of an Ed25519 key. The decision waits
+                // The subject public key must have the size of the variant's key. The decision waits
                 // until the structural checks are complete: a key of another size is the
                 // consequence of another algorithm, and another algorithm is not a defect of
                 // the DER.
@@ -1221,7 +1221,8 @@ namespace cpl {
                     if (!Variant::IsAlgorithm(spkiAlgorithm)) {
                         return AlgoError<Variant>(std::string("subject public key algorithm is not ") + Variant::AlgorithmName());
                     }
-                    return CertError<Variant>("subject public key is not 32 bytes");
+                    return CertError<Variant>("subject public key is not "
+                                             + std::to_string(Variant::PublicKeyBytes) + " bytes");
                 }
 
                 // Ed25519 in all three places.
@@ -1467,7 +1468,8 @@ namespace cpl {
                     if (!Variant::IsAlgorithm(spkiAlgorithm)) {
                         return AlgoError<Variant>(std::string("certificate request subject public key algorithm is not ") + Variant::AlgorithmName());
                     }
-                    return CertError<Variant>("certificate request subject public key is not 32 bytes");
+                    return CertError<Variant>("certificate request subject public key is not "
+                                             + std::to_string(Variant::PublicKeyBytes) + " bytes");
                 }
                 if (!Variant::IsAlgorithm(spkiAlgorithm)) {
                     return AlgoError<Variant>(std::string("certificate request subject public key algorithm is not ") + Variant::AlgorithmName());
