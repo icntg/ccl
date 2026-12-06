@@ -1638,179 +1638,14 @@ ed25519_sc_is_canonical(const unsigned char s[32])
 }
 
 /* ------------------------------------------------------------------------- */
-/* Minimal X25519 implementation (portable, based on TweetNaCl primitives) */
+/* Curve25519 / Ed25519: thin wrappers over curve25519_core.h (the libdecaf */
+/* port, plan06).  The byte-level small-order blacklists above and the      */
+/* S-canonical check stay in this file; the field and point work lives in   */
+/* the core header.  Behaviour is bit-for-bit that of the previous          */
+/* TweetNaCl-style implementation this block replaces.                      */
 /* ------------------------------------------------------------------------- */
 
-typedef int64_t _naion_i64;
-typedef int32_t _naion_gf[16];
-
-static void
-_naion_x25519_set(_naion_gf dst, const _naion_gf src)
-{
-    int i;
-    for (i = 0; i < 16; i++) {
-        dst[i] = src[i];
-    }
-}
-
-static void
-_naion_x25519_add(_naion_gf o, const _naion_gf a, const _naion_gf b)
-{
-    int i;
-    for (i = 0; i < 16; i++) {
-        o[i] = a[i] + b[i];
-    }
-}
-
-static void
-_naion_x25519_sub(_naion_gf o, const _naion_gf a, const _naion_gf b)
-{
-    int i;
-    for (i = 0; i < 16; i++) {
-        o[i] = a[i] - b[i];
-    }
-}
-
-static void
-_naion_x25519_carry(_naion_gf o)
-{
-    int        i;
-    _naion_i64 c;
-
-    for (i = 0; i < 16; i++) {
-        o[i] += (_naion_i64) 1 << 16;
-        c = o[i] >> 16;
-        o[(i + 1) * (i < 15)] += (int32_t) (c - 1 + 37 * (c - 1) * (i == 15));
-        o[i] -= (int32_t) (c << 16);
-    }
-}
-
-static void
-_naion_x25519_select(_naion_gf p, _naion_gf q, int b)
-{
-    _naion_i64 t;
-    _naion_i64 c = ~(_naion_i64) (b - 1);
-    int        i;
-
-    for (i = 0; i < 16; i++) {
-        t = c & (p[i] ^ q[i]);
-        p[i] ^= t;
-        q[i] ^= t;
-    }
-}
-
-static void
-_naion_x25519_pack(uint8_t out[32], const _naion_gf n)
-{
-    _naion_gf t;
-    _naion_gf m;
-    int       i;
-    int       j;
-    _naion_i64 b;
-
-    _naion_x25519_set(t, n);
-    _naion_x25519_carry(t);
-    _naion_x25519_carry(t);
-    _naion_x25519_carry(t);
-
-    for (j = 0; j < 2; j++) {
-        m[0] = t[0] - 0xffed;
-        for (i = 1; i < 15; i++) {
-            m[i] = t[i] - 0xffff - ((m[i - 1] >> 16) & 1);
-            m[i - 1] &= 0xffff;
-        }
-        m[15] = t[15] - 0x7fff - ((m[14] >> 16) & 1);
-        b = (m[15] >> 16) & 1;
-        m[14] &= 0xffff;
-        _naion_x25519_select(t, m, (int) (1 - b));
-    }
-
-    for (i = 0; i < 16; i++) {
-        out[2 * i] = (uint8_t) (t[i] & 0xff);
-        out[2 * i + 1] = (uint8_t) ((t[i] >> 8) & 0xff);
-    }
-}
-
-static void
-_naion_x25519_unpack(_naion_gf o, const uint8_t n[32])
-{
-    int i;
-
-    for (i = 0; i < 16; i++) {
-        o[i] = n[2 * i] + ((_naion_i64) n[2 * i + 1] << 8);
-    }
-    o[15] &= 0x7fff;
-}
-
-static void
-_naion_x25519_mul(_naion_gf o, const _naion_gf a, const _naion_gf b)
-{
-    /*
-     * Field elements live in 32-bit limbs (see _naion_gf typedef).  The
-     * convolution below accumulates into 64-bit temporaries so the products
-     * never lose precision; only once a limb has been fully reduced back into
-     * the 16-bit working range do we store it into the 32-bit element.
-     *
-     * Writing the raw 64-bit accumulator straight into a 32-bit limb would
-     * truncate it modulo 2**32, which is *not* a reduction modulo 2**255-19,
-     * so the subsequent carry passes could not repair it.  We therefore run
-     * the carry chain on the 64-bit buffer first, and only then demote each
-     * limb to _naion_gf.
-     */
-    _naion_i64 t[31];
-    _naion_i64 c;
-    int        i;
-    int        j;
-
-    memset(t, 0, sizeof t);
-    for (i = 0; i < 16; i++) {
-        for (j = 0; j < 16; j++) {
-            t[i + j] += (_naion_i64) a[i] * (_naion_i64) b[j];
-        }
-    }
-    for (i = 0; i < 15; i++) {
-        t[i] += 38 * t[i + 16];
-    }
-    /*
-     * Reduce the 16-limb result in place (on the 64-bit buffer) so every limb
-     * fits comfortably inside int32 before it is stored.  Three passes match
-     * the original TweetNaCl contract and keep the canonical range; the loop
-     * is identical to _naion_x25519_carry but operates on int64 storage.
-     */
-    for (j = 0; j < 3; j++) {
-        for (i = 0; i < 16; i++) {
-            t[i] += (_naion_i64) 1 << 16;
-            c = t[i] >> 16;
-            t[(i + 1) * (i < 15)] += c - 1 + 37 * (c - 1) * (i == 15);
-            t[i] -= c << 16;
-        }
-    }
-    for (i = 0; i < 16; i++) {
-        o[i] = (int32_t) t[i];
-    }
-}
-
-static void
-_naion_x25519_sq(_naion_gf o, const _naion_gf a)
-{
-    _naion_x25519_mul(o, a, a);
-}
-
-static void
-_naion_x25519_inv(_naion_gf o, const _naion_gf i)
-{
-    _naion_gf c;
-    int       a;
-
-    _naion_x25519_set(c, i);
-    for (a = 253; a >= 0; a--) {
-        _naion_x25519_sq(c, c);
-        if (a != 2 && a != 4) {
-            _naion_x25519_mul(c, c, i);
-        }
-    }
-    _naion_x25519_set(o, c);
-}
+#include "curve25519_core.h"
 
 static int
 _naion_x25519_has_small_order(const uint8_t p[32])
@@ -1857,478 +1692,63 @@ _naion_x25519_has_small_order(const uint8_t p[32])
     return (int) ((k >> 8) & 1U);
 }
 
+/* y encodes canonically: masked off the sign bit, y < p. */
+static int
+_naion_ed25519_pk_is_canonical(const unsigned char pk[32])
+{
+    n255_gf_t   y;
+    n255_mask_t ok = n255_gf_deserialize(y, pk, 0x80);
+
+    naion_memzero(y, sizeof y);
+    return ok ? 1 : 0;
+}
+
 static int
 _naion_x25519_scalarmult(uint8_t q[32], const uint8_t n[32], const uint8_t p[32])
 {
-    static const _naion_gf _naion_x25519_121665 = { 0xdb41, 1 };
-    uint8_t                z[32];
-    _naion_gf              x;
-    _naion_gf              a;
-    _naion_gf              b;
-    _naion_gf              c;
-    _naion_gf              d;
-    _naion_gf              e;
-    _naion_gf              f;
-    int                    i;
-    int                    r;
-
     if (_naion_x25519_has_small_order(p)) {
         return SIMPLE_SODIUM_ERR;
     }
-    memcpy(z, n, sizeof z);
-    z[31] = (uint8_t) ((z[31] & 127U) | 64U);
-    z[0] &= 248U;
-
-    _naion_x25519_unpack(x, p);
-    for (i = 0; i < 16; i++) {
-        b[i] = x[i];
-        d[i] = 0;
-        a[i] = 0;
-        c[i] = 0;
-    }
-    a[0] = 1;
-    d[0] = 1;
-
-    for (i = 254; i >= 0; i--) {
-        r = (int) ((z[i >> 3] >> (i & 7)) & 1U);
-        _naion_x25519_select(a, b, r);
-        _naion_x25519_select(c, d, r);
-        _naion_x25519_add(e, a, c);
-        _naion_x25519_sub(a, a, c);
-        _naion_x25519_add(c, b, d);
-        _naion_x25519_sub(b, b, d);
-        _naion_x25519_sq(d, e);
-        _naion_x25519_sq(f, a);
-        _naion_x25519_mul(a, c, a);
-        _naion_x25519_mul(c, b, e);
-        _naion_x25519_add(e, a, c);
-        _naion_x25519_sub(a, a, c);
-        _naion_x25519_sq(b, a);
-        _naion_x25519_sub(c, d, f);
-        _naion_x25519_mul(a, c, _naion_x25519_121665);
-        _naion_x25519_add(a, a, d);
-        _naion_x25519_mul(c, c, a);
-        _naion_x25519_mul(a, d, f);
-        _naion_x25519_mul(d, b, x);
-        _naion_x25519_sq(b, e);
-        _naion_x25519_select(a, b, r);
-        _naion_x25519_select(c, d, r);
-    }
-
-    _naion_x25519_inv(c, c);
-    _naion_x25519_mul(a, a, c);
-    _naion_x25519_pack(q, a);
+    /* An all-zero output (small-order peer point outside the blacklist)
+     * is not an error here, exactly like before. */
+    (void) n255_x25519_ladder(q, p, n);
     return SIMPLE_SODIUM_OK;
 }
 
 static int
 _naion_x25519_scalarmult_base(uint8_t q[32], const uint8_t n[32])
 {
-    static const uint8_t basepoint[32] = { 9 };
-
-    return _naion_x25519_scalarmult(q, n, basepoint);
-}
-
-typedef _naion_gf _naion_ed25519_point[4];
-
-static int _naion_ed25519_decode_validate_main_subgroup(_naion_gf y_out,
-                                                        const unsigned char pk[32]);
-
-static int
-_naion_ed25519_pk_is_canonical(const unsigned char pk[32])
-{
-    unsigned char y_in[32];
-    unsigned char y_can[32];
-    _naion_gf      y;
-
-    memcpy(y_in, pk, 32U);
-    y_in[31] &= 0x7fU;
-    _naion_x25519_unpack(y, y_in);
-    _naion_x25519_pack(y_can, y);
-    return naion_memcmp(y_in, y_can, 32U) == 0 ? 1 : 0;
+    /* The comb table plus the birational map; equals ladder(9, clamp(n)). */
+    n255_ed25519_derive_public_u(q, n);
+    return SIMPLE_SODIUM_OK;
 }
 
 static int
 _naion_ed25519_pk_to_curve25519_fallback(unsigned char *curve25519_pk,
                                          const unsigned char *ed25519_pk)
 {
-    unsigned char den_bytes[32];
-    _naion_gf      y;
-    _naion_gf      num;
-    _naion_gf      den;
-    _naion_gf      invden;
-    _naion_gf      u;
-
     if (curve25519_pk == NULL || ed25519_pk == NULL) {
         return SIMPLE_SODIUM_ERR;
     }
-    if (_naion_ed25519_decode_validate_main_subgroup(y, ed25519_pk) != SIMPLE_SODIUM_OK) {
+    if (_naion_ed25519_pk_is_canonical(ed25519_pk) == 0 ||
+        ed25519_has_small_order(ed25519_pk) != 0) {
         return SIMPLE_SODIUM_ERR;
     }
 
-    memset(num, 0, sizeof num);
-    memset(den, 0, sizeof den);
-    num[0] = 1;
-    den[0] = 1;
-    _naion_x25519_add(num, num, y); /* num = 1 + y */
-    _naion_x25519_sub(den, den, y); /* den = 1 - y */
-    _naion_x25519_pack(den_bytes, den);
-    if (naion_is_zero(den_bytes, sizeof den_bytes)) {
-        return SIMPLE_SODIUM_ERR;
-    }
-
-    _naion_x25519_inv(invden, den);
-    _naion_x25519_mul(u, num, invden);
-    _naion_x25519_pack(curve25519_pk, u);
-    return SIMPLE_SODIUM_OK;
-}
-
-/* ------------------------------------------------------------------------- */
-/* Minimal Ed25519 (deterministic) using TweetNaCl-style formulas            */
-/* ------------------------------------------------------------------------- */
-
-static const _naion_gf _naion_ed25519_0 = { 0 };
-static const _naion_gf _naion_ed25519_1 = { 1 };
-static const _naion_gf _naion_ed25519_D = {
-    0x78a3, 0x1359, 0x4dca, 0x75eb, 0xd8ab, 0x4141, 0x0a4d, 0x0070,
-    0xe898, 0x7779, 0x4079, 0x8cc7, 0xfe73, 0x2b6f, 0x6cee, 0x5203
-};
-static const _naion_gf _naion_ed25519_D2 = {
-    0xf159, 0x26b2, 0x9b94, 0xebd6, 0xb156, 0x8283, 0x149a, 0x00e0,
-    0xd130, 0xeef3, 0x80f2, 0x198e, 0xfce7, 0x56df, 0xd9dc, 0x2406
-};
-static const _naion_gf _naion_ed25519_X = {
-    0xd51a, 0x8f25, 0x2d60, 0xc956, 0xa7b2, 0x9525, 0xc760, 0x692c,
-    0xdc5c, 0xfdd6, 0xe231, 0xc0a4, 0x53fe, 0xcd6e, 0x36d3, 0x2169
-};
-static const _naion_gf _naion_ed25519_Y = {
-    0x6658, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666,
-    0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666
-};
-static const _naion_gf _naion_ed25519_I = {
-    0xa0b0, 0x4a0e, 0x1b27, 0xc4ee, 0xe478, 0xad2f, 0x1806, 0x2f43,
-    0xd7a7, 0x3dfb, 0x0099, 0x2b4d, 0xdf0b, 0x4fc1, 0x2480, 0x2b83
-};
-
-static const unsigned char _naion_ed25519_L[32] = {
-    0xed, 0xd3, 0xf5, 0x5c, 0x1a, 0x63, 0x12, 0x58,
-    0xd6, 0x9c, 0xf7, 0xa2, 0xde, 0xf9, 0xde, 0x14,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10
-};
-
-static void
-_naion_ed25519_pow2523(_naion_gf o, const _naion_gf i)
-{
-    _naion_gf c;
-    int       a;
-
-    _naion_x25519_set(c, i);
-    for (a = 250; a >= 0; a--) {
-        _naion_x25519_sq(c, c);
-        if (a != 1) {
-            _naion_x25519_mul(c, c, i);
-        }
-    }
-    _naion_x25519_set(o, c);
-}
-
-static void
-_naion_ed25519_pack25519(unsigned char out[32], const _naion_gf n)
-{
-    _naion_x25519_pack(out, n);
-}
-
-static int
-_naion_ed25519_par25519(const _naion_gf a)
-{
-    unsigned char d[32];
-
-    _naion_ed25519_pack25519(d, a);
-    return d[0] & 1;
-}
-
-static int
-_naion_ed25519_neq25519(const _naion_gf a, const _naion_gf b)
-{
-    unsigned char c[32];
-    unsigned char d[32];
-
-    _naion_ed25519_pack25519(c, a);
-    _naion_ed25519_pack25519(d, b);
-    return naion_memcmp(c, d, 32U);
-}
-
-static void
-_naion_ed25519_add(_naion_ed25519_point p, const _naion_ed25519_point q)
-{
-    _naion_gf a;
-    _naion_gf b;
-    _naion_gf c;
-    _naion_gf d;
-    _naion_gf e;
-    _naion_gf f;
-    _naion_gf g;
-    _naion_gf h;
-    _naion_gf t;
-
-    _naion_x25519_add(a, p[1], p[0]);
-    _naion_x25519_add(t, q[1], q[0]);
-    _naion_x25519_mul(a, a, t);
-
-    _naion_x25519_sub(b, p[1], p[0]);
-    _naion_x25519_sub(t, q[1], q[0]);
-    _naion_x25519_mul(b, b, t);
-
-    _naion_x25519_mul(c, p[3], q[3]);
-    _naion_x25519_mul(c, c, _naion_ed25519_D2);
-
-    _naion_x25519_mul(d, p[2], q[2]);
-    _naion_x25519_add(d, d, d);
-
-    _naion_x25519_sub(e, a, b);
-    _naion_x25519_sub(f, d, c);
-    _naion_x25519_add(g, d, c);
-    _naion_x25519_add(h, a, b);
-
-    _naion_x25519_mul(p[0], e, f);
-    _naion_x25519_mul(p[1], h, g);
-    _naion_x25519_mul(p[2], g, f);
-    _naion_x25519_mul(p[3], e, h);
-}
-
-static void
-_naion_ed25519_cswap(_naion_ed25519_point p, _naion_ed25519_point q, int b)
-{
-    _naion_x25519_select(p[0], q[0], b);
-    _naion_x25519_select(p[1], q[1], b);
-    _naion_x25519_select(p[2], q[2], b);
-    _naion_x25519_select(p[3], q[3], b);
-}
-
-static void
-_naion_ed25519_pack(unsigned char r[32], _naion_ed25519_point p)
-{
-    _naion_gf tx;
-    _naion_gf ty;
-    _naion_gf zi;
-
-    _naion_x25519_inv(zi, p[2]);
-    _naion_x25519_mul(tx, p[0], zi);
-    _naion_x25519_mul(ty, p[1], zi);
-    _naion_ed25519_pack25519(r, ty);
-    r[31] ^= (unsigned char) (_naion_ed25519_par25519(tx) << 7);
-}
-
-static void
-_naion_ed25519_scalarmult(_naion_ed25519_point p,
-                          _naion_ed25519_point q,
-                          const unsigned char *s)
-{
-    int i;
-
-    _naion_x25519_set(p[0], _naion_ed25519_0);
-    _naion_x25519_set(p[1], _naion_ed25519_1);
-    _naion_x25519_set(p[2], _naion_ed25519_1);
-    _naion_x25519_set(p[3], _naion_ed25519_0);
-
-    for (i = 255; i >= 0; --i) {
-        int b = (int) ((s[i >> 3] >> (i & 7)) & 1U);
-        _naion_ed25519_cswap(p, q, b);
-        _naion_ed25519_add(q, p);
-        _naion_ed25519_add(p, p);
-        _naion_ed25519_cswap(p, q, b);
-    }
-}
-
-static void
-_naion_ed25519_scalarbase(_naion_ed25519_point p, const unsigned char *s)
-{
-    _naion_ed25519_point q;
-
-    _naion_x25519_set(q[0], _naion_ed25519_X);
-    _naion_x25519_set(q[1], _naion_ed25519_Y);
-    _naion_x25519_set(q[2], _naion_ed25519_1);
-    _naion_x25519_mul(q[3], _naion_ed25519_X, _naion_ed25519_Y);
-    _naion_ed25519_scalarmult(p, q, s);
-}
-
-static void
-_naion_ed25519_modL(unsigned char *r, _naion_i64 x[64])
-{
-    _naion_i64 carry;
-    int        i;
-    int        j;
-    int        k;
-
-    for (i = 63; i >= 32; --i) {
-        carry = 0;
-        for (j = i - 32, k = i - 12; j < k; ++j) {
-            x[j] += carry - 16 * x[i] * (_naion_i64) _naion_ed25519_L[j - (i - 32)];
-            carry = (x[j] + 128) >> 8;
-            x[j] -= carry * 256;
-        }
-        x[j] += carry;
-        x[i] = 0;
-    }
-    carry = 0;
-    for (j = 0; j < 32; ++j) {
-        x[j] += carry - (x[31] >> 4) * (_naion_i64) _naion_ed25519_L[j];
-        carry = x[j] >> 8;
-        x[j] &= 255;
-    }
-    for (j = 0; j < 32; ++j) {
-        x[j] -= carry * (_naion_i64) _naion_ed25519_L[j];
-    }
-    for (i = 0; i < 32; ++i) {
-        x[i + 1] += x[i] >> 8;
-        r[i] = (unsigned char) (x[i] & 255);
-    }
-}
-
-static void
-_naion_ed25519_reduce(unsigned char r[64])
-{
-    _naion_i64 x[64];
-    int        i;
-
-    for (i = 0; i < 64; ++i) {
-        x[i] = (_naion_i64) (r[i] & 0xffU);
-    }
-    _naion_ed25519_modL(r, x);
-}
-
-static void
-_naion_ed25519_muladd(unsigned char s[32], const unsigned char a[32],
-                      const unsigned char b[32], const unsigned char c[32])
-{
-    _naion_i64 x[64];
-    int        i;
-    int        j;
-
-    memset(x, 0, sizeof x);
-    for (i = 0; i < 32; ++i) {
-        x[i] = (_naion_i64) (c[i] & 0xffU);
-    }
-    for (i = 0; i < 32; ++i) {
-        for (j = 0; j < 32; ++j) {
-            x[i + j] += (_naion_i64) (a[i] & 0xffU) * (_naion_i64) (b[j] & 0xffU);
-        }
-    }
-    _naion_ed25519_modL(s, x);
-}
-
-static int
-_naion_ed25519_unpackneg(_naion_ed25519_point r, const unsigned char p[32])
-{
-    _naion_gf t;
-    _naion_gf chk;
-    _naion_gf num;
-    _naion_gf den;
-    _naion_gf den2;
-    _naion_gf den4;
-    _naion_gf den6;
-
-    _naion_x25519_set(r[2], _naion_ed25519_1);
-    _naion_x25519_unpack(r[1], p);
-    _naion_x25519_sq(num, r[1]);
-    _naion_x25519_mul(den, num, _naion_ed25519_D);
-    _naion_x25519_sub(num, num, r[2]);
-    _naion_x25519_add(den, r[2], den);
-
-    _naion_x25519_sq(den2, den);
-    _naion_x25519_sq(den4, den2);
-    _naion_x25519_mul(den6, den4, den2);
-    _naion_x25519_mul(t, den6, num);
-    _naion_x25519_mul(t, t, den);
-    _naion_ed25519_pow2523(t, t);
-    _naion_x25519_mul(t, t, num);
-    _naion_x25519_mul(t, t, den);
-    _naion_x25519_mul(t, t, den);
-    _naion_x25519_mul(r[0], t, den);
-
-    _naion_x25519_sq(chk, r[0]);
-    _naion_x25519_mul(chk, chk, den);
-    if (_naion_ed25519_neq25519(chk, num) != 0) {
-        _naion_x25519_mul(r[0], r[0], _naion_ed25519_I);
-    }
-    _naion_x25519_sq(chk, r[0]);
-    _naion_x25519_mul(chk, chk, den);
-    if (_naion_ed25519_neq25519(chk, num) != 0) {
-        return SIMPLE_SODIUM_ERR;
-    }
-    if (_naion_ed25519_par25519(r[0]) == (int) ((p[31] >> 7) & 1U)) {
-        _naion_x25519_sub(r[0], _naion_ed25519_0, r[0]);
-    }
-    _naion_x25519_mul(r[3], r[0], r[1]);
-    return SIMPLE_SODIUM_OK;
-}
-
-static int
-_naion_ed25519_decode_validate_main_subgroup(_naion_gf y_out,
-                                             const unsigned char pk[32])
-{
-    static const unsigned char identity[32] = { 1 };
-    unsigned char              check_bytes[32];
-    _naion_ed25519_point       a;
-    _naion_ed25519_point       a_check;
-    _naion_ed25519_point       check;
-    int                        ret = SIMPLE_SODIUM_ERR;
-
-    if (pk == NULL) {
-        return SIMPLE_SODIUM_ERR;
-    }
-    if (_naion_ed25519_pk_is_canonical(pk) == 0 ||
-        ed25519_has_small_order(pk) != 0) {
-        return SIMPLE_SODIUM_ERR;
-    }
-    if (_naion_ed25519_unpackneg(a, pk) != SIMPLE_SODIUM_OK) {
-        return SIMPLE_SODIUM_ERR;
-    }
-
-    _naion_x25519_set(a_check[0], a[0]);
-    _naion_x25519_set(a_check[1], a[1]);
-    _naion_x25519_set(a_check[2], a[2]);
-    _naion_x25519_set(a_check[3], a[3]);
-    _naion_ed25519_scalarmult(check, a_check, _naion_ed25519_L);
-    _naion_ed25519_pack(check_bytes, check);
-    if (naion_memcmp(check_bytes, identity, sizeof identity) != 0) {
-        ret = SIMPLE_SODIUM_ERR;
-        goto cleanup;
-    }
-
-    if (y_out != NULL) {
-        _naion_x25519_set(y_out, a[1]);
-    }
-    ret = SIMPLE_SODIUM_OK;
-
-cleanup:
-    naion_memzero(check_bytes, sizeof check_bytes);
-    naion_memzero(a, sizeof a);
-    naion_memzero(a_check, sizeof a_check);
-    naion_memzero(check, sizeof check);
-    return ret;
+    /* decode + on-curve + [L]A == identity + u = (1+y)/(1-y) */
+    return n255_ed25519_convert_public_key_to_x25519(curve25519_pk,
+                                                     ed25519_pk)
+               ? SIMPLE_SODIUM_OK : SIMPLE_SODIUM_ERR;
 }
 
 static int
 _naion_ed25519_seed_keypair_internal(unsigned char *pk, unsigned char *sk,
                                      const unsigned char *seed)
 {
-    unsigned char        h[64];
-    _naion_ed25519_point a;
-
-    _naion_sha512_hash(h, seed, 32U);
-    h[0] &= 248U;
-    h[31] &= 127U;
-    h[31] |= 64U;
-
-    _naion_ed25519_scalarbase(a, h);
-    _naion_ed25519_pack(pk, a);
+    n255_ed25519_derive_public_key(pk, seed);
 
     memcpy(sk, seed, 32U);
     memcpy(sk + 32U, pk, 32U);
-    naion_memzero(h, sizeof h);
-    naion_memzero(a, sizeof a);
     return SIMPLE_SODIUM_OK;
 }
 
@@ -2339,50 +1759,15 @@ _naion_ed25519_detached_sign_internal(unsigned char *sig,
                                       unsigned long long mlen,
                                       const unsigned char *sk)
 {
-    _naion_sha512_ctx     hs;
-    unsigned char         az[64];
-    unsigned char         nonce[64];
-    unsigned char         hram[64];
-    _naion_ed25519_point  r;
-
     if (mlen > (unsigned long long) ((size_t) -1)) {
         return SIMPLE_SODIUM_ERR;
     }
 
-    _naion_sha512_hash(az, sk, 32U);
-    _naion_sha512_init(&hs);
-    _naion_sha512_update(&hs, az + 32U, 32U);
-    if (mlen > 0ULL) {
-        _naion_sha512_update(&hs, m, (size_t) mlen);
-    }
-    _naion_sha512_final(&hs, nonce);
-    _naion_ed25519_reduce(nonce);
-
-    _naion_ed25519_scalarbase(r, nonce);
-    _naion_ed25519_pack(sig, r);
-
-    _naion_sha512_init(&hs);
-    _naion_sha512_update(&hs, sig, 32U);
-    _naion_sha512_update(&hs, sk + 32U, 32U);
-    if (mlen > 0ULL) {
-        _naion_sha512_update(&hs, m, (size_t) mlen);
-    }
-    _naion_sha512_final(&hs, hram);
-    _naion_ed25519_reduce(hram);
-
-    az[0] &= 248U;
-    az[31] &= 127U;
-    az[31] |= 64U;
-    _naion_ed25519_muladd(sig + 32U, hram, az, nonce);
+    n255_ed25519_sign_internal(sig, sk, sk + 32U, m, (size_t) mlen);
 
     if (siglen_p != NULL) {
         *siglen_p = 64ULL;
     }
-    naion_memzero(&hs, sizeof hs);
-    naion_memzero(az, sizeof az);
-    naion_memzero(nonce, sizeof nonce);
-    naion_memzero(hram, sizeof hram);
-    naion_memzero(r, sizeof r);
     return SIMPLE_SODIUM_OK;
 }
 
@@ -2392,46 +1777,19 @@ _naion_ed25519_detached_verify_internal(const unsigned char *sig,
                                         unsigned long long mlen,
                                         const unsigned char *pk)
 {
-    _naion_sha512_ctx    hs;
-    unsigned char        h[64];
-    unsigned char        rcheck[32];
-    _naion_ed25519_point a;
-    _naion_ed25519_point p;
-    _naion_ed25519_point sb;
-
     if (mlen > (unsigned long long) ((size_t) -1)) {
         return SIMPLE_SODIUM_ERR;
     }
+    /* S < L, the small-order blacklist on R and A, canonical A.  The core
+     * verify re-checks canonical encodings and the curve equation itself. */
     if (ed25519_sc_is_canonical(sig + 32U) == 0 ||
         ed25519_has_small_order(sig) != 0 ||
         _naion_ed25519_pk_is_canonical(pk) == 0 ||
         ed25519_has_small_order(pk) != 0) {
         return SIMPLE_SODIUM_ERR;
     }
-    if (_naion_ed25519_unpackneg(a, pk) != SIMPLE_SODIUM_OK) {
-        return SIMPLE_SODIUM_ERR;
-    }
-
-    _naion_sha512_init(&hs);
-    _naion_sha512_update(&hs, sig, 32U);
-    _naion_sha512_update(&hs, pk, 32U);
-    if (mlen > 0ULL) {
-        _naion_sha512_update(&hs, m, (size_t) mlen);
-    }
-    _naion_sha512_final(&hs, h);
-    _naion_ed25519_reduce(h);
-
-    _naion_ed25519_scalarmult(p, a, h);
-    _naion_ed25519_scalarbase(sb, sig + 32U);
-    _naion_ed25519_add(p, sb);
-    _naion_ed25519_pack(rcheck, p);
-
-    naion_memzero(&hs, sizeof hs);
-    naion_memzero(h, sizeof h);
-    naion_memzero(a, sizeof a);
-    naion_memzero(p, sizeof p);
-    naion_memzero(sb, sizeof sb);
-    return naion_memcmp(rcheck, sig, 32U) == 0 ? SIMPLE_SODIUM_OK : SIMPLE_SODIUM_ERR;
+    return n255_ed25519_verify(sig, pk, m, (size_t) mlen)
+               ? SIMPLE_SODIUM_OK : SIMPLE_SODIUM_ERR;
 }
 
 /* ------------------------------------------------------------------------- */

@@ -778,6 +778,9 @@ static void n255_cond_neg_niels(n255_niels_t n, n255_mask_t neg) {
     n255_gf_cond_neg(n->c, neg);
 }
 
+/* Full point addition/subtraction (projective inputs); only the table
+ * generators use these - the runtime paths add niels/pniels instead. */
+#if defined(NAION_CURVE25519_GEN_TABLES)
 static void n255_point_add(n255_point_t p, const n255_point_t q,
                            const n255_point_t r) {
     n255_gf_t a, b, c, d;
@@ -823,13 +826,7 @@ static void n255_point_sub(n255_point_t p, const n255_point_t q,
     n255_gf_mul(p->y, a, b);
     n255_gf_mul(p->t, b, c);
 }
-
-static void n255_point_negate(n255_point_t nega, const n255_point_t a) {
-    n255_gf_sub(nega->x, &n255_gf_zero, a->x);
-    n255_gf_copy(nega->y, a->y);
-    n255_gf_copy(nega->z, a->z);
-    n255_gf_sub(nega->t, &n255_gf_zero, a->t);
-}
+#endif /* NAION_CURVE25519_GEN_TABLES */
 
 static void n255_pt_to_pniels(n255_pniels_t b, const n255_point_t a) {
     n255_gf_sub(b->n->a, a->y, a->x);
@@ -1732,22 +1729,6 @@ static void n255_ed25519_derive_public_u(uint8_t u_out[32],
     naion_memzero(clamped, sizeof(clamped));
 }
 
-/* Convert an Ed25519 public key to the X25519 u-coordinate.  Checks:
- * canonical encoding and on-curve (decode).  The subgroup check stays in
- * the naion.h wrapper (it uses base_double_scalarmul below). */
-static n255_mask_t n255_ed25519_convert_public_key_to_x25519(
-    uint8_t xpk[32], const uint8_t pk[32]) {
-    n255_point_t p;
-    n255_mask_t succ;
-
-    succ = n255_point_decode(p, pk);
-    if (succ) {
-        n255_point_to_u_coordinate(xpk, p);
-    }
-    n255_point_destroy(p);
-    return succ;
-}
-
 /* [L]A == identity: the prime-order subgroup check (plan06 D4).  Public
  * data, so the wNAF path is fine.  A must already be a decoded point. */
 static n255_mask_t n255_point_in_prime_order_subgroup(const n255_point_t a) {
@@ -1757,6 +1738,24 @@ static n255_mask_t n255_point_in_prime_order_subgroup(const n255_point_t a) {
     /* identity has x = 0, so the cross products with the identity test
      * degenerate; compare against the identity directly. */
     return n255_point_eq(combo, &n255_point_identity);
+}
+
+/* Convert an Ed25519 public key to the X25519 u-coordinate.  Checks:
+ * canonical encoding, on-curve (decode) and the prime-order subgroup
+ * check ([L]A == identity); returns 0 on failure.  The byte-level
+ * small-order blacklist stays in the naion.h wrapper. */
+static n255_mask_t n255_ed25519_convert_public_key_to_x25519(
+    uint8_t xpk[32], const uint8_t pk[32]) {
+    n255_point_t p;
+    n255_mask_t succ;
+
+    succ = n255_point_decode(p, pk);
+    succ &= n255_point_in_prime_order_subgroup(p);
+    if (succ) {
+        n255_point_to_u_coordinate(xpk, p);
+    }
+    n255_point_destroy(p);
+    return succ;
 }
 
 #endif /* !NAION_CURVE25519_GEN_TABLES */
