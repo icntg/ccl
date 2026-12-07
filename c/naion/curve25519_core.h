@@ -9,7 +9,7 @@
  * after naion_memzero and the SHA-512 streaming functions are defined.  All
  * functions are static and use the n255_ prefix.
  *
- * Differences from the upstream (libdecaf v1.0.5, commit 08be0a9) curve25519
+ * Differences from the upstream (libdecaf v1.0.5, commit a63abfb) curve25519
  * instance, following plan06:
  *   - The arithmetic runs directly on the RFC 8032 Ed25519 curve (a = -1,
  *     d = -121665/121666).  Upstream maps through a sigma isogeny to an
@@ -378,8 +378,9 @@ static void n255_gf_mulw_unsigned(n255_gf_s *cs,
 
 /* No dedicated squaring yet (upstream: "performs better with dedicated
  * square").  gf_mul is not alias-safe (it writes the output while still
- * reading the inputs), so squaring copies the operand first; the result
- * may alias the input (no here). */
+ * reading the inputs), so squaring copies the operand into a temporary
+ * first; after the copy the output may safely alias the input, i.e.
+ * n255_gf_sqr(a, a) is allowed while n255_gf_mul(a, a, b) is not. */
 static void n255_gf_sqr(n255_gf_s *cs, const n255_gf_t as) {
     n255_gf_s tmp;
     memcpy(&tmp, as, sizeof(tmp));
