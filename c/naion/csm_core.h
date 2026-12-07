@@ -452,7 +452,11 @@ int NAION_CSM_SYM(client_encrypt_ex)(
     }
     *out_packet_len = NAION_CSM_SYM(client_encrypt_size_ex)(plaintext_len, nonce_mode);
     ret = NAION_CSM_CONST(OK);
-    goto __FREE__;
+    /* Fall through into the zeroing of the temporary secrets: the success
+     * path must not leave them behind either (plan05 appendix C, problem 2).
+     * The SESSION handshakes do NOT do this: their __ERROR__ blocks zero
+     * struct members that a successful handshake still needs. */
+
 
 __ERROR__:
     if (plain_payload != NULL) {
@@ -540,7 +544,11 @@ int NAION_CSM_SYM(client_decrypt_ex)(
     memmove(out_plaintext, opened_buf, plaintext_len);
     *out_plaintext_len = plaintext_len;
     ret = NAION_CSM_CONST(OK);
-    goto __FREE__;
+    /* Fall through into the zeroing of the temporary secrets: the success
+     * path must not leave them behind either (plan05 appendix C, problem 2).
+     * The SESSION handshakes do NOT do this: their __ERROR__ blocks zero
+     * struct members that a successful handshake still needs. */
+
 
 __ERROR__:
     if (opened_buf != NULL) {
@@ -638,7 +646,11 @@ int NAION_CSM_SYM(server_decrypt_ex)(
     );
     *out_plaintext_len = opened_len - (size_t) CSM_CORE_ED_PK_BYTES;
     ret = NAION_CSM_CONST(OK);
-    goto __FREE__;
+    /* Fall through into the zeroing of the temporary secrets: the success
+     * path must not leave them behind either (plan05 appendix C, problem 2).
+     * The SESSION handshakes do NOT do this: their __ERROR__ blocks zero
+     * struct members that a successful handshake still needs. */
+
 
 __ERROR__:
     if (opened_buf != NULL) {
@@ -718,7 +730,11 @@ int NAION_CSM_SYM(server_encrypt_ex)(
     }
     *out_packet_len = NAION_CSM_SYM(server_encrypt_size_ex)(plaintext_len, nonce_mode);
     ret = NAION_CSM_CONST(OK);
-    goto __FREE__;
+    /* Fall through into the zeroing of the temporary secrets: the success
+     * path must not leave them behind either (plan05 appendix C, problem 2).
+     * The SESSION handshakes do NOT do this: their __ERROR__ blocks zero
+     * struct members that a successful handshake still needs. */
+
 
 __ERROR__:
     naion_memzero(client_xpk, sizeof(client_xpk));
