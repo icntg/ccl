@@ -447,6 +447,364 @@ static void test_naionmix_csm_arguments(CuTest *tc) {
                       naionmix_csm_server_encrypt(&server, msg, 4, pkt, sizeof(pkt), NULL));
 }
 
+/* ------------------------------------------------------------------------- */
+/* Layer 4: CA handshake (plan08 10.2 item 3)                                 */
+/* ------------------------------------------------------------------------- */
+
+/* CA key pair from the fixed CA seed plus the matching CA signature over
+ * server_ed_pk(57) || server_xpk(32) of the fixed server seed. */
+static void mix_make_ca(CuTest *tc, naion448_keypair *ca, uint8_t casig[114]) {
+    uint8_t server_ed_pk[57], server_xpk[32];
+    naion448_keypair server_kp;
+
+    mix_seeds_init();
+    CuAssertIntEquals(tc, NAION448_OK, naion448_sign_keypair(ca, csm_seed_ca));
+    CuAssertIntEquals(tc, NAION448_OK,
+                      naion448_sign_keypair(&server_kp, csm_seed_b));
+    CuAssertIntEquals(tc, NAIONMIX_OK,
+                      naionmix_static_x_public_key(server_xpk, csm_seed_b));
+    memcpy(server_ed_pk, server_kp.public_key, 57);
+    CuAssertIntEquals(tc, NAIONMIX_OK,
+                      naionmix_ca_sign(casig, server_ed_pk, server_xpk,
+                                       csm_seed_ca));
+}
+
+static void test_naionmix_csm_ca_flow(CuTest *tc) {
+    naion448_keypair ca;
+    naionmix_csm_ca_client client;
+    naionmix_csm_ca_server server;
+    uint8_t casig[114], m1[256], pkt[1024], out[1024], msg[12];
+    size_t mlen = 0, plen = 0, olen = 0;
+
+    mix_make_ca(tc, &ca, casig);
+    CuAssertIntEquals(tc, NAIONMIX_CSM_OK,
+                      naionmix_csm_ca_server_create(&server, csm_seed_b, casig));
+    CuAssertIntEquals(tc, NAIONMIX_CSM_OK,
+                      naionmix_csm_ca_client_create(&client, csm_seed_a,
+                                                    ca.public_key));
+    CuAssertTrue(tc, !client.server_key_verified);
+
+    CuAssertIntEquals(tc, 203,
+                      (int) naionmix_csm_ca_handshake_response_size());
+    CuAssertIntEquals(tc, NAIONMIX_CSM_OK,
+                      naionmix_csm_ca_handshake_response(&server, m1, sizeof(m1),
+                                                         &mlen));
+    CuAssertIntEquals(tc, 203, (int) mlen);
+
+    /* Wrong certificate length is refused. */
+    CuAssertIntEquals(tc, NAIONMIX_CSM_ERR_INVALID_ARGUMENT,
+                      naionmix_csm_ca_handshake_verify(&client, m1, mlen - 1));
+    CuAssertIntEquals(tc, NAIONMIX_CSM_ERR_INVALID_ARGUMENT,
+                      naionmix_csm_ca_handshake_verify(&client, m1, mlen + 1));
+
+    /* Swapping the static public key inside the certificate must fail the
+     * CA signature (the CA signed both public keys as one message). */
+    {
+        uint8_t bad[256], other_xpk[32];
+        memcpy(bad, m1, mlen);
+        CuAssertIntEquals(tc, NAIONMIX_OK,
+                          naionmix_static_x_public_key(other_xpk, csm_seed_ca));
+        memcpy(bad + 57, other_xpk, 32);
+        CuAssertIntEquals(tc, NAIONMIX_CSM_ERR_VERIFY_FAILED,
+                          naionmix_csm_ca_handshake_verify(&client, bad, mlen));
+    }
+    /* Swapping the identity public key must fail as well. */
+    {
+        uint8_t bad[256];
+        naion448_keypair other;
+        memcpy(bad, m1, mlen);
+        CuAssertIntEquals(tc, NAION448_OK,
+                          naion448_sign_keypair(&other, csm_seed_a));
+        memcpy(bad, other.public_key, 57);
+        CuAssertIntEquals(tc, NAIONMIX_CSM_ERR_VERIFY_FAILED,
+                          naionmix_csm_ca_handshake_verify(&client, bad, mlen));
+    }
+    /* Any single flipped byte fails (covers the signature half too). */
+    {
+        uint8_t bad[256];
+        size_t i;
+        for (i = 0; i < mlen; i++) {
+            memcpy(bad, m1, mlen);
+            bad[i] ^= 0x80U;
+            if (naionmix_csm_ca_handshake_verify(&client, bad, mlen) !=
+                NAIONMIX_CSM_ERR_VERIFY_FAILED) {
+                CuFail(tc, "tampered CA cert accepted");
+            }
+        }
+    }
+
+    /* The wrong CA key rejects the honest certificate. */
+    {
+        naionmix_csm_ca_client other_client;
+        naion448_keypair not_ca;
+        CuAssertIntEquals(tc, NAION448_OK,
+                          naion448_sign_keypair(&not_ca, csm_seed_a));
+        CuAssertIntEquals(tc, NAIONMIX_CSM_OK,
+                          naionmix_csm_ca_client_create(&other_client, csm_seed_a,
+                                                        not_ca.public_key));
+        CuAssertIntEquals(tc, NAIONMIX_CSM_ERR_VERIFY_FAILED,
+                          naionmix_csm_ca_handshake_verify(&other_client, m1, mlen));
+    }
+
+    /* Encrypt before the handshake is refused. */
+    CuAssertIntEquals(tc, NAIONMIX_CSM_ERR_STATE,
+                      naionmix_csm_ca_client_encrypt(&client, (const uint8_t *) "x",
+                                                     1, pkt, sizeof(pkt), &plen));
+
+    CuAssertIntEquals(tc, NAIONMIX_CSM_OK,
+                      naionmix_csm_ca_handshake_verify(&client, m1, mlen));
+    CuAssertTrue(tc, client.server_key_verified);
+
+    /* Full CA roundtrip. */
+    memset(msg, 0x44, sizeof(msg));
+    CuAssertIntEquals(tc, NAIONMIX_CSM_OK,
+                      naionmix_csm_ca_client_encrypt(&client, msg, sizeof(msg),
+                                                     pkt, sizeof(pkt), &plen));
+    CuAssertIntEquals(tc, NAIONMIX_CSM_OK,
+                      naionmix_csm_ca_server_decrypt(&server, pkt, plen, out,
+                                                     sizeof(out), &olen));
+    CuAssertTrue(tc, olen == 12 && memcmp(msg, out, 12) == 0);
+    CuAssertIntEquals(tc, NAIONMIX_CSM_OK,
+                      naionmix_csm_ca_server_encrypt(&server, msg, sizeof(msg),
+                                                     pkt, sizeof(pkt), &plen));
+    CuAssertIntEquals(tc, NAIONMIX_CSM_OK,
+                      naionmix_csm_ca_client_decrypt(&client, pkt, plen, out,
+                                                     sizeof(out), &olen));
+    CuAssertTrue(tc, olen == 12 && memcmp(msg, out, 12) == 0);
+
+    /* Argument checks. */
+    CuAssertIntEquals(tc, NAIONMIX_CSM_ERR_INVALID_ARGUMENT,
+                      naionmix_csm_ca_handshake_response(NULL, m1, sizeof(m1), &mlen));
+    CuAssertIntEquals(tc, NAIONMIX_CSM_ERR_INVALID_ARGUMENT,
+                      naionmix_csm_ca_handshake_response(&server, NULL, sizeof(m1), &mlen));
+    CuAssertIntEquals(tc, NAIONMIX_CSM_ERR_BUFFER_TOO_SMALL,
+                      naionmix_csm_ca_handshake_response(&server, m1, 100, &mlen));
+    CuAssertIntEquals(tc, NAIONMIX_CSM_ERR_INVALID_ARGUMENT,
+                      naionmix_csm_ca_handshake_verify(NULL, m1, mlen));
+    CuAssertIntEquals(tc, NAIONMIX_CSM_ERR_INVALID_ARGUMENT,
+                      naionmix_csm_ca_handshake_verify(&client, NULL, mlen));
+}
+
+/* ------------------------------------------------------------------------- */
+/* Layer 5: SESSION (plan08 10.2 item 4)                                      */
+/* ------------------------------------------------------------------------- */
+
+static void mix_sess_make_pair(CuTest *tc, naionmix_csm_sess_client *client,
+                               naionmix_csm_sess_server *server) {
+    naion448_keypair ca;
+    uint8_t casig[114];
+
+    /* mix_make_ca signs exactly the keys that the fixed server seed derives,
+     * so the certificate inside SERVER_RESPONSE verifies. */
+    mix_make_ca(tc, &ca, casig);
+    CuAssertIntEquals(tc, NAIONMIX_CSM_OK,
+                      naionmix_csm_sess_server_create(server, csm_seed_b, casig));
+    CuAssertIntEquals(tc, NAIONMIX_CSM_OK,
+                      naionmix_csm_sess_client_create(client, csm_seed_a,
+                                                      ca.public_key));
+}
+
+static void mix_sess_handshake(CuTest *tc, naionmix_csm_sess_client *client,
+                               naionmix_csm_sess_server *server) {
+    uint8_t hello[NAIONMIX_CSM_SESS_CLIENT_HELLO_BYTES];
+    uint8_t resp[NAIONMIX_CSM_SESS_SERVER_RESPONSE_BYTES];
+    size_t rlen = 0;
+
+    CuAssertIntEquals(tc, NAIONMIX_CSM_OK,
+                      naionmix_csm_sess_client_hello(client, hello));
+    CuAssertIntEquals(tc, NAIONMIX_CSM_OK,
+                      naionmix_csm_sess_server_handshake(server, hello, resp,
+                                                         sizeof(resp), &rlen));
+    CuAssertIntEquals(tc, NAIONMIX_CSM_SESS_SERVER_RESPONSE_BYTES, (int) rlen);
+    CuAssertIntEquals(tc, NAIONMIX_CSM_OK,
+                      naionmix_csm_sess_client_finish(client, resp, rlen));
+}
+
+static void test_naionmix_csm_sess_flow(CuTest *tc) {
+    naionmix_csm_sess_client client;
+    naionmix_csm_sess_server server;
+    uint8_t pkt[1024], out[1024], msg[16];
+    size_t plen = 0, olen = 0;
+    int i;
+
+    mix_sess_make_pair(tc, &client, &server);
+    CuAssertTrue(tc, !client.handshake_complete);
+    CuAssertTrue(tc, !server.handshake_complete);
+
+    /* Traffic before the handshake is refused. */
+    memset(msg, 0x77, sizeof(msg));
+    CuAssertIntEquals(tc, NAIONMIX_CSM_ERR_STATE,
+                      naionmix_csm_sess_client_encrypt(&client, msg, sizeof(msg),
+                                                       pkt, sizeof(pkt), &plen));
+    CuAssertIntEquals(tc, NAIONMIX_CSM_ERR_STATE,
+                      naionmix_csm_sess_client_decrypt(&client, pkt, 200, out,
+                                                       sizeof(out), &olen));
+    CuAssertIntEquals(tc, NAIONMIX_CSM_ERR_STATE,
+                      naionmix_csm_sess_server_encrypt(&server, msg, sizeof(msg),
+                                                       pkt, sizeof(pkt), &plen));
+    CuAssertIntEquals(tc, NAIONMIX_CSM_ERR_STATE,
+                      naionmix_csm_sess_server_decrypt(&server, pkt, 200, out,
+                                                       sizeof(out), &olen));
+
+    mix_sess_handshake(tc, &client, &server);
+    CuAssertTrue(tc, client.handshake_complete);
+    CuAssertTrue(tc, server.handshake_complete);
+
+    for (i = 0; i < 16; i++) {
+        msg[i] = (uint8_t) (0xF0 ^ i);
+    }
+    CuAssertIntEquals(tc, NAIONMIX_CSM_OK,
+                      naionmix_csm_sess_client_encrypt(&client, msg, sizeof(msg),
+                                                       pkt, sizeof(pkt), &plen));
+    CuAssertIntEquals(tc, (int) naionmix_csm_sess_client_encrypt_size(16),
+                      (int) plen);
+    CuAssertIntEquals(tc, NAIONMIX_CSM_OK,
+                      naionmix_csm_sess_server_decrypt(&server, pkt, plen, out,
+                                                       sizeof(out), &olen));
+    CuAssertTrue(tc, olen == 16 && memcmp(msg, out, 16) == 0);
+
+    CuAssertIntEquals(tc, NAIONMIX_CSM_OK,
+                      naionmix_csm_sess_server_encrypt(&server, msg, sizeof(msg),
+                                                       pkt, sizeof(pkt), &plen));
+    CuAssertIntEquals(tc, NAIONMIX_CSM_OK,
+                      naionmix_csm_sess_client_decrypt(&client, pkt, plen, out,
+                                                       sizeof(out), &olen));
+    CuAssertTrue(tc, olen == 16 && memcmp(msg, out, 16) == 0);
+
+    /* Both sides derived the same session key. */
+    CuAssertTrue(tc, memcmp(client.session_aead_key, server.session_aead_key,
+                            sizeof(client.session_aead_key)) == 0);
+}
+
+static void test_naionmix_csm_sess_rejects(CuTest *tc) {
+    naionmix_csm_sess_client client;
+    naionmix_csm_sess_server server;
+    uint8_t hello[NAIONMIX_CSM_SESS_CLIENT_HELLO_BYTES];
+    uint8_t resp[NAIONMIX_CSM_SESS_SERVER_RESPONSE_BYTES];
+    size_t rlen = 0, i;
+
+    mix_sess_make_pair(tc, &client, &server);
+
+    /* Hello: every flipped byte must be rejected by the server. */
+    CuAssertIntEquals(tc, NAIONMIX_CSM_OK,
+                      naionmix_csm_sess_client_hello(&client, hello));
+    for (i = 0; i < sizeof(hello); i++) {
+        uint8_t bad[NAIONMIX_CSM_SESS_CLIENT_HELLO_BYTES];
+        memcpy(bad, hello, sizeof(hello));
+        bad[i] ^= 0x80U;
+        CuAssertTrue(tc, naionmix_csm_sess_server_handshake(&server, bad, resp,
+                                                            sizeof(resp), &rlen) !=
+                     NAIONMIX_CSM_OK);
+    }
+
+    /* Server response: every flipped byte must be rejected by the client. */
+    CuAssertIntEquals(tc, NAIONMIX_CSM_OK,
+                      naionmix_csm_sess_client_hello(&client, hello));
+    CuAssertIntEquals(tc, NAIONMIX_CSM_OK,
+                      naionmix_csm_sess_server_handshake(&server, hello, resp,
+                                                         sizeof(resp), &rlen));
+    for (i = 0; i < rlen; i++) {
+        uint8_t bad[NAIONMIX_CSM_SESS_SERVER_RESPONSE_BYTES];
+        memcpy(bad, resp, rlen);
+        bad[i] ^= 0x80U;
+        CuAssertIntEquals(tc, NAIONMIX_CSM_ERR_VERIFY_FAILED,
+                          naionmix_csm_sess_client_finish(&client, bad, rlen));
+    }
+    /* Wrong lengths are refused. */
+    CuAssertIntEquals(tc, NAIONMIX_CSM_ERR_INVALID_ARGUMENT,
+                      naionmix_csm_sess_client_finish(&client, resp, rlen - 1));
+    CuAssertIntEquals(tc, NAIONMIX_CSM_ERR_INVALID_ARGUMENT,
+                      naionmix_csm_sess_client_finish(&client, resp, rlen + 1));
+
+    /* NULL checks. */
+    CuAssertIntEquals(tc, NAIONMIX_CSM_ERR_INVALID_ARGUMENT,
+                      naionmix_csm_sess_client_hello(NULL, hello));
+    CuAssertIntEquals(tc, NAIONMIX_CSM_ERR_INVALID_ARGUMENT,
+                      naionmix_csm_sess_client_hello(&client, NULL));
+    CuAssertIntEquals(tc, NAIONMIX_CSM_ERR_INVALID_ARGUMENT,
+                      naionmix_csm_sess_client_finish(NULL, resp, rlen));
+    CuAssertIntEquals(tc, NAIONMIX_CSM_ERR_INVALID_ARGUMENT,
+                      naionmix_csm_sess_client_finish(&client, NULL, rlen));
+}
+
+/* ------------------------------------------------------------------------- */
+/* coexistence and mutual exclusion (plan08 10.2 item 6)                      */
+/* ------------------------------------------------------------------------- */
+
+static void test_naionmix_csm_coexistence(CuTest *tc) {
+    naion_csm_client c_client;
+    naion_csm_server c_server;
+    naion448_csm_client c448_client;
+    naion448_csm_server c448_server;
+    naionmix_csm_client mix_client;
+    naionmix_csm_server mix_server;
+    uint8_t pkt[1024], out[1024], msg[8];
+    size_t plen = 0, olen = 0;
+
+    mix_seeds_init();
+    CuAssertIntEquals(tc, NAIONMIX_CSM_OK,
+                      naionmix_csm_server_create(&mix_server, csm_seed_b));
+    CuAssertIntEquals(tc, NAIONMIX_CSM_OK,
+                      naionmix_csm_client_create(&mix_client, csm_seed_a,
+                                                 mix_server.ed_public_key,
+                                                 mix_server.static_xpk));
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_server_create(&c448_server, csm_seed_b));
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_client_create(&c448_client, csm_seed_a,
+                                                 c448_server.ed_public_key));
+    CuAssertIntEquals(tc, NAION_CSM_OK,
+                      naion_csm_server_create(&c_server, csm_seed_b));
+    CuAssertIntEquals(tc, NAION_CSM_OK,
+                      naion_csm_client_create(&c_client, csm_seed_a,
+                                              c_server.ed_public_key));
+
+    /* All three variants work in the same process. */
+    memset(msg, 0x99, sizeof(msg));
+    CuAssertIntEquals(tc, NAIONMIX_CSM_OK,
+                      naionmix_csm_client_encrypt(&mix_client, msg, 8, pkt,
+                                                  sizeof(pkt), &plen));
+    CuAssertIntEquals(tc, NAIONMIX_CSM_OK,
+                      naionmix_csm_server_decrypt(&mix_server, pkt, plen, out,
+                                                  sizeof(out), &olen));
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_client_encrypt(&c448_client, msg, 8, pkt,
+                                                  sizeof(pkt), &plen));
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_server_decrypt(&c448_server, pkt, plen, out,
+                                                  sizeof(out), &olen));
+    CuAssertIntEquals(tc, NAION_CSM_OK,
+                      naion_csm_client_encrypt(&c_client, msg, 8, pkt,
+                                               sizeof(pkt), &plen));
+    CuAssertIntEquals(tc, NAION_CSM_OK,
+                      naion_csm_server_decrypt(&c_server, pkt, plen, out,
+                                               sizeof(out), &olen));
+
+    /* Mutual exclusion: a naionmix packet must fail on the other servers. */
+    CuAssertIntEquals(tc, NAIONMIX_CSM_OK,
+                      naionmix_csm_client_encrypt(&mix_client, msg, 8, pkt,
+                                                  sizeof(pkt), &plen));
+    CuAssertTrue(tc, naion448_csm_server_decrypt(&c448_server, pkt, plen, out,
+                                                 sizeof(out), &olen) !=
+                 NAION448_CSM_OK);
+    CuAssertTrue(tc, naion_csm_server_decrypt(&c_server, pkt, plen, out,
+                                              sizeof(out), &olen) != NAION_CSM_OK);
+
+    /* ... and the other variants' packets must fail on the naionmix server. */
+    CuAssertIntEquals(tc, NAION448_CSM_OK,
+                      naion448_csm_client_encrypt(&c448_client, msg, 8, pkt,
+                                                  sizeof(pkt), &plen));
+    CuAssertTrue(tc, naionmix_csm_server_decrypt(&mix_server, pkt, plen, out,
+                                                 sizeof(out), &olen) !=
+                 NAIONMIX_CSM_OK);
+    CuAssertIntEquals(tc, NAION_CSM_OK,
+                      naion_csm_client_encrypt(&c_client, msg, 8, pkt,
+                                               sizeof(pkt), &plen));
+    CuAssertTrue(tc, naionmix_csm_server_decrypt(&mix_server, pkt, plen, out,
+                                                 sizeof(out), &olen) !=
+                 NAIONMIX_CSM_OK);
+}
+
 CuSuite *TestNaionmixSuite(void) {
     CuSuite *suite = CuSuiteNew();
 
@@ -460,6 +818,10 @@ CuSuite *TestNaionmixSuite(void) {
     SUITE_ADD_TEST(suite, test_naionmix_csm_wrong_static_key);
     SUITE_ADD_TEST(suite, test_naionmix_csm_state_errors);
     SUITE_ADD_TEST(suite, test_naionmix_csm_arguments);
+    SUITE_ADD_TEST(suite, test_naionmix_csm_ca_flow);
+    SUITE_ADD_TEST(suite, test_naionmix_csm_sess_flow);
+    SUITE_ADD_TEST(suite, test_naionmix_csm_sess_rejects);
+    SUITE_ADD_TEST(suite, test_naionmix_csm_coexistence);
 
     return suite;
 }
