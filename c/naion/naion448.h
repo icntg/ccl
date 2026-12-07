@@ -2708,6 +2708,10 @@ static int naion448_csm_prov_session_kdf(
 #define NAION_CSM_PROV_SIGN_BYTES     naion448_sign_BYTES
 #define NAION_CSM_PROV_X_PK_BYTES     naion448_x448_PUBLICKEYBYTES
 #define NAION_CSM_PROV_X_SK_BYTES     naion448_x448_SECRETKEYBYTES
+/* The engine calls malloc/free; a translation unit that defines only
+ * NAION448_IMPLEMENTATION never sees the stdlib include of naion.h's
+ * implementation block, so it has to come along here. */
+#include <stdlib.h>
 #include "csm_core.h"
 #undef NAION_CSM_SYM
 #undef NAION_CSM_CONST

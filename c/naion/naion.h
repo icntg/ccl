@@ -933,6 +933,16 @@ int naion_csm_sess_server_decrypt(
 #define sodium_is_zero naion_is_zero
 #endif
 
+/*
+ * Constant-time comparison and zero test.  The prototypes live here, in the
+ * public declarations, because naion448.h and csm_core.h call these from
+ * their implementation sections - a translation unit that defines only
+ * NAION448_IMPLEMENTATION never sees the block below.
+ */
+int naion_memcmp(const void *b1_, const void *b2_, size_t len);
+int naion_is_zero(const unsigned char *n, const size_t nlen);
+
+
 #ifdef __cplusplus
 }
 #endif
@@ -1029,9 +1039,6 @@ naion_debug_dump_hex(const char *label, const unsigned char *buf, size_t len)
     printf("\n");
 }
 #endif
-
-int naion_memcmp(const void *b1_, const void *b2_, size_t len);
-int naion_is_zero(const unsigned char *n, const size_t nlen);
 
 /* ------------------------------------------------------------------------- */
 /* Minimal BLAKE2b reference implementation (portable, no SIMD) */

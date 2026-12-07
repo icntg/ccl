@@ -465,7 +465,6 @@ __ERROR__:
     naion_memzero(server_xpk, sizeof(server_xpk));
     naion_memzero(session_xsk, sizeof(session_xsk));
     naion_memzero(session_xpk, sizeof(session_xpk));
-__FREE__:
     if (plain_payload != NULL) {
         free(plain_payload);
     }
@@ -555,7 +554,6 @@ __ERROR__:
         naion_memzero(opened_buf, opened_cap);
     }
     naion_memzero(client_xsk, sizeof(client_xsk));
-__FREE__:
     if (opened_buf != NULL) {
         free(opened_buf);
     }
@@ -658,7 +656,6 @@ __ERROR__:
     }
     naion_memzero(client_ed_public_key, sizeof(client_ed_public_key));
     naion_memzero(server_xsk, sizeof(server_xsk));
-__FREE__:
     if (opened_buf != NULL) {
         free(opened_buf);
     }
@@ -740,7 +737,6 @@ __ERROR__:
     naion_memzero(client_xpk, sizeof(client_xpk));
     naion_memzero(session_xsk, sizeof(session_xsk));
     naion_memzero(session_xpk, sizeof(session_xpk));
-__FREE__:
     return ret;
 }
 

@@ -35,6 +35,24 @@ endif()
 # -- Tests --------------------------------------------------------------------------
 enable_testing()
 
+# naion448_standalone: compile-only checks that naion448.h builds on its own
+# (plan05 appendix C, problem 1), once with the default configuration and once
+# without the CSM layers. Warnings are errors: the single-header promise means
+# a clean build, not just a successful one.
+add_library(naion448_standalone_warnings INTERFACE)
+if(MSVC)
+    target_compile_options(naion448_standalone_warnings INTERFACE /W3 /WX)
+else()
+    target_compile_options(naion448_standalone_warnings INTERFACE -Wall -Wextra -Werror)
+endif()
+add_library(naion448_standalone OBJECT test/naion448_standalone.c)
+target_include_directories(naion448_standalone PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(naion448_standalone PRIVATE naion448_standalone_warnings)
+add_library(naion448_standalone_nocsm OBJECT test/naion448_standalone.c)
+target_compile_definitions(naion448_standalone_nocsm PRIVATE NAION_LAYER_CSM=0)
+target_include_directories(naion448_standalone_nocsm PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(naion448_standalone_nocsm PRIVATE naion448_standalone_warnings)
+
 # ccl_test: the unit tests of the C layer (cutest). It exits with the number of failed tests.
 add_executable(ccl_test
     test/entry.c
