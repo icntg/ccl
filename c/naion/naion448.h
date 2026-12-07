@@ -1166,6 +1166,9 @@ static void n448_sc_montmul(n448_scalar_t out, const n448_scalar_t a,
 
     n448_sc_subx(out, accum, &n448_sc_p,
                  &n448_sc_p, hi_carry);
+    /* accum holds intermediate scalar products (secret material on the
+     * signing path); wipe it before returning (plan05 section 5.8). */
+    naion_memzero(accum, sizeof(accum));
 }
 
 static void n448_scalar_mul(n448_scalar_t out, const n448_scalar_t a,
@@ -1885,8 +1888,9 @@ static void n448_ed448_convert_public_key_to_x448(
     uint8_t x[naion448_x448_PUBLICKEYBYTES],
     const uint8_t ed[naion448_sign_PUBLICKEYBYTES]) {
     n448_gf_t y, n, d;
-    /* mask off the sign bit of the y coordinate */
-    const uint8_t mask = (uint8_t) (0xFEU << 7);
+    /* 0: the sign bit is in byte 56 and n448_gf_deserialize reads only the
+     * first 56 bytes (the 448-bit y coordinate), so it is never read */
+    const uint8_t mask = 0;
 
     (void) n448_gf_deserialize(y, ed, mask);
 

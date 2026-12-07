@@ -201,5 +201,5 @@ PATH="/c/home/dev/mingw64/bin:$PATH" ./build_gcc_w32/cpp/cpl_test.exe
 | `test/test_win32_utility.cpp` | 进程/路径/会话、管理员/服务探测、机器标识、SID、RunOnlyOnce、递归建目录 | 仅 Windows |
 
 | `c/test/test_crypto.c`, `c/test/test_codec.c` | 数据块加解密的往返与篡改、base64 的三种形式、hex、长度编码的已知向量 | 全平台 |
-| `c/test/test_naion448.c` | naion448：SHAKE256 已知向量、Ed448/X448 的 RFC 向量与边界拒绝、密钥转换、与上游 libdecaf 的一致性抽样、CSM/CA/SESSION 往返、篡改、共存互斥、确定性测试向量 | 全平台 |
+| `c/test/test_naion448.c` | naion448：SHAKE256 已知向量、Ed448/X448 的 RFC 向量与边界拒绝、密钥转换、CSM/CA/SESSION 往返、篡改、共存互斥、确定性测试向量 | 全平台 |
 | `c/naion/test/test.c` | naion 自带的测试程序 | 全平台 |

@@ -430,8 +430,9 @@ static void test_naion448_ed448_bad_points(CuTest *tc) {
                           naion448_sign_verify(sig, bad_pk, msg, 2));
     }
 
-    /* All-zero public key encodes the valid order-2 point (x=1, y=0), so
-     * it decodes fine; the signature equation still fails. */
+    /* All-zero public key encodes the valid order-4 point (x=1, y=0); its
+     * double (0, -1) is the order-2 point.  It decodes fine; the signature
+     * equation still fails. */
     memset(bad_pk, 0, 57);
     CuAssertIntEquals(tc, NAION448_ERR_VERIFY,
                       naion448_sign_verify(sig, bad_pk, msg, 2));
@@ -448,7 +449,7 @@ static void test_naion448_ed448_bad_points(CuTest *tc) {
     }
 
     /* An off-curve y (11) is rejected by pk_to_x448 as well.  (The
-     * all-zero key decodes to the valid order-2 point, so it is not
+     * all-zero key decodes to the valid order-4 point, so it is not
      * usable for this negative case.) */
     memset(bad_pk, 0, 57);
     bad_pk[0] = 11;

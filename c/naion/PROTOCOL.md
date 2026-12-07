@@ -291,6 +291,57 @@ CA 离线使用其 Ed25519 私钥对 `server_ed25519_public_key` 这 32 字节�
 
 握手成功后，CSM-CA 的 encrypt/decrypt 直接复用 Layer 3 的包格式与方向性规则（Client 出站包明文仍携带 Client 公钥，Server 从首个解密成功的包中学习 Client 公钥）。其 API（`naion_csm_ca_client_*` / `naion_csm_ca_server_*`）在内部委托给同一套 CSM 加解密实现。
 
+## SESSION 会话（CSM-SESSION / Layer 5）
+
+SESSION 在 CA 信任模型之上加入一次性（ephemeral-ephemeral）密钥交换：每个会话双方各生成一对临时 X 公钥，会话密钥由临时共享密钥派生，握手完成后不再做密钥交换（每个会话具备完全前向保密，双向身份经签名确认）。Client 预先内置 CA 的身份公钥；Server 预置 CA 对自己身份公钥的签名（即上面 Layer 4 证书里的 `ca_signature`）。API 前缀 `naion_csm_sess_*`。
+
+### 握手流程
+
+```text
+1. Client 生成一次性 X 密钥对 (client_session_xpk, client_session_xsk)
+   Client -> Server：CLIENT_HELLO（128 字节）
+   CLIENT_HELLO = client_session_xpk(32) | client_ed_pk(32) | sig(64)
+   其中 sig 是 client_ed_sk 对 client_session_xpk 这 32 字节的分离签名。
+
+2. Server 先验证 CLIENT_HELLO 的签名（覆盖 client_session_xpk，用 client_ed_pk）；
+   失败则不改变状态直接拒绝。通过后生成自己的一次性 X 密钥对。
+   Server -> Client：SERVER_RESPONSE（192 字节）
+   SERVER_RESPONSE = server_session_xpk(32) | sig(64) | server_ed_pk(32) | ca_signature(64)
+   其中 sig 是 server_ed_sk 对 server_session_xpk 这 32 字节的分离签名。
+
+3. Client 验证两级链：CA(ca_ed_pk) -> server_ed_pk -> server_session_xpk；
+   任一环节失败则不进入会话。
+
+4. 双方派生会话密钥（见下），标记 handshake_complete = 1。
+```
+
+### 会话密钥派生
+
+```text
+shared = X25519(client_session_xsk, server_session_xpk)
+       = X25519(server_session_xsk, client_session_xpk)
+aead_key(32) = HChaCha20(shared, 0^16)
+```
+
+派生与 Layer 3 的 beforenm 相同；两个临时公钥不参与（保持与既有实现逐字节一致）。
+
+### 会话数据包
+
+```text
+sig(64) | nonce(24) | mac(16) | ciphertext
+```
+
+- 每个 SESSION 数据包都带一个分离签名：发送方用身份私钥对 `nonce || mac || ciphertext` 整体签名。
+- nonce 每包随机生成；没有派生 nonce 模式，「nonce 模式」一节不适用于 SESSION。
+- 解密是先验签后解密（verify-then-AEAD）：双方在握手里已经持有对端身份公钥，两个方向对称。
+- 每包固定开销 104 字节，最大会话载荷 920 字节（1024 字节 UDP 预算内）。
+
+### curve448 变体的差异
+
+- 尺寸：CLIENT_HELLO 227 字节、SERVER_RESPONSE 341 字节（字段换成 56/57/114 字节的对应值）；每包开销 154 字节，最大载荷 870 字节。
+- 会话密钥：`aead_key[32] = SHAKE256("naion448.csm.sess.kdf" || shared(56) || client_xpk(56) || server_xpk(56))[0..32)`，两个临时公钥按客户端在前的固定顺序参与（见「curve448 变体」的密钥派生函数一节）。
+- 其余规则（验证链、签名覆盖范围、先验签后解密、随机 nonce）不变。
+
 ## curve448 变体（naion448）
 
 `naion448.h` 实现本协议的 curve448 变体。该变体把椭圆曲线从 curve25519 换成 curve448，其余规则保持不变。Go 和 Python 的实现尚未同步，所以该变体目前只有 C 实现可以互通。在同步完成之前，naion448 不能用在需要与这两种实现互通的节点上。
@@ -309,6 +360,16 @@ CA 离线使用其 Ed25519 私钥对 `server_ed25519_public_key` 这 32 字节�
 Ed448 使用 RFC 8032 的纯无 context 变体，dom4 前缀是 `"SigEd448" || 0x00 || 0x00`。签名时实现必须检查 S 小于群阶 L。验证时实现必须拒绝非规范编码的点和小阶点（y=0、y=1、y=p−1 的编码）；等式检查采用 RFC 8032 允许的含余因子形式。密钥转换同样拒绝小阶点的编码。
 
 X448 共享密钥等于全零时，本变体直接把该次运算当作加密或解密失败处理（curve25519 版本不检查这一点）。全零结果说明对端公钥属于小阶子群。
+
+Ed448 公钥与 X448 的 u 坐标之间的换算（`naion448_sign_pk_to_x448` 与引擎内部的私钥转换使用同一公式）：
+
+```text
+x² = (1 − y²) / (1 − d·y²)                 （由曲线方程 x² + y² = 1 + d·x²·y² 解出）
+u  = y² / x² = y²·(1 − d·y²) / (1 − y²)    （mod p）
+d = −39081，p = 2^448 − 2^224 − 1
+```
+
+`y` 是 Ed448 公钥编码里的 448 位 y 坐标（编码第 57 字节的最高位是 x 的符号位，换算不读它）。分母在 y² = 1（y = 1 或 y = p−1 的编码）时为零；这些编码属于小阶点，转换之前的字节级检查已经拒绝它们，所以公式中的除法总有定义。
 
 ### 不变的规则
 

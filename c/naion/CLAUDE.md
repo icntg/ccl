@@ -137,7 +137,7 @@ API prefix: `naion_csm_ca_*`.
 
 ## CSM-SESSION — ephemeral session handshake (Layer 5)
 
-`naion_csm_sess_*` upgrades the CA handshake with ephemeral-ephemeral X25519: the client sends a hello that carries its identity key, an ephemeral X25519 key and a signature; the server responds with its CA-signed certificate plus its own ephemeral key and signature; both sides then derive a fixed `session_aead_key` from the ephemeral shared secret (key-confirmed, full forward secrecy per session). Session packets carry only `nonce(24) | mac(16) | ciphertext` — 104 bytes overhead, no signatures. SESSION always uses random nonces; the nonce mode does not apply.
+`naion_csm_sess_*` upgrades the CA handshake with ephemeral-ephemeral X25519: the client sends a hello that carries its identity key, an ephemeral X25519 key and a signature; the server responds with its CA-signed certificate plus its own ephemeral key and signature; both sides then derive a fixed `session_aead_key` from the ephemeral shared secret (key-confirmed, full forward secrecy per session). Every session packet carries a detached signature over its body: `signature(64) | nonce(24) | mac(16) | ciphertext` — 104 bytes overhead (see the layout comment in `csm_core.h`). SESSION always uses random nonces; the nonce mode does not apply.
 
 API prefix: `naion_csm_sess_*`. Sizes: client hello 128 bytes, server response 192 bytes, max session payload 920 bytes.
 
