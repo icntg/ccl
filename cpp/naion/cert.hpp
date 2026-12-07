@@ -3,8 +3,9 @@
  * Ed25519 X.509 certificates and Ed25519 PKCS#8 private keys: the interface
  * layer of the algorithm-independent core in cert_core.hpp (plan07). This
  * header defines the Ed25519 variant table and restores the plain names, so
- * the public API, behaviour, error codes and reason strings are exactly what
- * they were before the core was split out.
+ * the public API, behaviour and error codes are unchanged and the reason
+ * strings keep their words; the <file:line> tags report the true location of
+ * the code, which now is cert_core.hpp.
  *
  * See cert_core.hpp for what is checked and how the DER is treated.
  */
@@ -120,17 +121,29 @@ namespace cpl {
             }
 
             // naion::Errors::CryptoSignDetached / CryptoSignSeedKeypair. The
-            // values are written out because reading the static constexpr
-            // CodeDef members at runtime would ODR-use them (base.hpp).
+            // functions return the enum values below, and the static_asserts
+            // bind those to the constants of naion::Errors; neither side can
+            // drift silently. (The values are not read from the Errors
+            // members at runtime because that would ODR-use them, base.hpp.)
+            enum : int64_t {
+                kSignErrorCode    = (static_cast<int64_t>(4) << 32) | 3,
+                kDeriveErrorCode  = (static_cast<int64_t>(4) << 32) | 5,
+            };
+
+            static_assert(kSignErrorCode == naion::Errors::CryptoSignDetached.i64,
+                          "the sign error of cert.hpp drifted from naion::Errors");
+            static_assert(kDeriveErrorCode == naion::Errors::CryptoSignSeedKeypair.i64,
+                          "the derive error of cert.hpp drifted from naion::Errors");
+
             static cpl::Error::CodeDef SignErrorCode() {
                 cpl::Error::CodeDef code{};
-                code.i64 = (static_cast<int64_t>(4) << 32) | 3;
+                code.i64 = kSignErrorCode;
                 return code;
             }
 
             static cpl::Error::CodeDef DeriveErrorCode() {
                 cpl::Error::CodeDef code{};
-                code.i64 = (static_cast<int64_t>(4) << 32) | 5;
+                code.i64 = kDeriveErrorCode;
                 return code;
             }
         };

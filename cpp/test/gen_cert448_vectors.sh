@@ -22,7 +22,9 @@ set -eu
 
 cd "$(dirname "$0")"
 WORK=$(mktemp -d)
-trap 'rm -rf "$WORK"' EXIT INT TERM
+# A failing rm must not turn a successful run into status 1: a leftover
+# temp directory is easier to live with than a wrong verdict.
+trap 'rm -rf "$WORK" || true' EXIT INT TERM
 cd "$WORK"
 
 # Git Bash rewrites -subj "/CN=..." into Windows paths; keep OpenSSL's own
@@ -115,10 +117,12 @@ key25519() { # label prefix: an Ed25519 key for the cross-algorithm vector
     "$OPENSSL" pkey -inform DER -in "$2.pkcs8" -out "$2.pem" 2>/dev/null
 }
 
-# -not_before/-not_after need OpenSSL 3.4 or newer.
-"$OPENSSL" version | grep -q 'OpenSSL 3\.' || die 'OpenSSL 3.x required'
+# -not_before/-not_after need OpenSSL 3.4 or newer; the checks ask for the
+# options this script uses, so a newer major that still has them works too.
 "$OPENSSL" x509 -help 2>&1 | grep -q -- '-not_before' \
     || die 'this OpenSSL has no x509 -not_before (3.4+ required)'
+"$OPENSSL" dgst -help 2>&1 | grep -q -- '-xoflen' \
+    || die 'this OpenSSL has no dgst -xoflen for SHAKE256'
 
 # ------------------------------------------------------------------ keys --
 key448 root root

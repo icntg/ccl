@@ -59,13 +59,11 @@
 #include "../naion/base64.hpp"
 #include "../vendor/nlohmann/json/json.hpp"
 
-/* The reason strings report the interface header of the variant (config.hpp
- * for Ed25519, config448.hpp for Ed448) as their origin even though the code
- * lives in this file: the plan requires the Ed25519 strings to stay
- * byte-identical and the tests assert the "config.hpp:" part.  The tag is
- * built at run time from Variant::Origin() - see impl::OriginTag - because a
- * macro baked at the first include of this header could not tell two
- * interface headers apart in a translation unit that includes both. */
+/* The origin tag of the reason strings: this file and the line within it,
+ * with a fixed file name (CPL_FILE_AND_LINE would spell out the whole,
+ * machine-dependent include path).  The token pastes onto the literal in
+ * front of it, so it is written without a leading "+". */
+#define CPL_CONFIG_CORE_TAG "<config_core.hpp:" CPL_STRINGIZE_(__LINE__) ">"
 
 namespace cpl {
     namespace config {
@@ -157,18 +155,11 @@ namespace cpl {
         };
 
         namespace impl {
-            // "<config.hpp:166>" and friends: the interface header of the
-            // variant with the line here in the core.
-            template <class Variant>
-            inline std::string OriginTag(const int line) {
-                return std::string("<") + Variant::Origin() + ":" + std::to_string(line) + ">";
-            }
-
             template <class Variant>
             inline cpl::Err RuleError(const int rule, const std::string &what) {
                 return MakeErr(cpl::config::RuleViolatedBase + rule,
                                std::string("[X] ") + Variant::Name() + ": rule R"
-                                   + std::to_string(rule) + " " + what + " " + OriginTag<Variant>(__LINE__));
+                                   + std::to_string(rule) + " " + what + " " CPL_CONFIG_CORE_TAG);
             }
 
             // Parses text as a JSON object without throwing. what names the segment.
@@ -388,7 +379,7 @@ namespace cpl {
             } catch (...) {
                 return MakeErr(cpl::Error::OutOfMemory,
                                std::string("[X] ") + Variant::Name()
-                                   + ": jwt parsing ran out of memory " + impl::OriginTag<Variant>(__LINE__));
+                                   + ": jwt parsing ran out of memory " CPL_CONFIG_CORE_TAG);
             }
         }
 
@@ -407,7 +398,7 @@ namespace cpl {
                     return MakeErr(Variant::KeyMismatch,
                                    std::string("[X] ") + Variant::Name()
                                        + ": the signer does not hold the key of the leaf certificate "
-                                       + impl::OriginTag<Variant>(__LINE__));
+                                       CPL_CONFIG_CORE_TAG);
                 }
                 const auto payloadText = config.ToPayload();
                 if (!payloadText) {
@@ -420,12 +411,12 @@ namespace cpl {
                     return MakeErr(cpl::Error::InvalidArgument,
                                    std::string("[X] ") + Variant::Name()
                                        + ": the payload of the config is not a json object: "
-                                       + parsed.error().Reason + " " + impl::OriginTag<Variant>(__LINE__));
+                                       + parsed.error().Reason + " " CPL_CONFIG_CORE_TAG);
                 }
                 if (options.expiresAt <= options.issuedAt) {
                     return MakeErr(cpl::Error::InvalidArgument,
                                    std::string("[X] ") + Variant::Name()
-                                       + ": expiresAt is not after issuedAt " + impl::OriginTag<Variant>(__LINE__));
+                                       + ": expiresAt is not after issuedAt " CPL_CONFIG_CORE_TAG);
                 }
                 payload["iat"] = options.issuedAt;
                 payload["exp"] = options.expiresAt;
@@ -462,7 +453,7 @@ namespace cpl {
             } catch (...) {
                 return MakeErr(cpl::Error::OutOfMemory,
                                std::string("[X] ") + Variant::Name()
-                                   + ": jwt building ran out of memory " + impl::OriginTag<Variant>(__LINE__));
+                                   + ": jwt building ran out of memory " CPL_CONFIG_CORE_TAG);
             }
         }
     }

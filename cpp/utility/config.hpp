@@ -3,8 +3,9 @@
  * Ed25519 signed configuration tokens: the interface layer of the
  * algorithm-independent core in config_core.hpp (plan07). This header
  * defines the Ed25519 variant table and restores the plain names, so the
- * public API, behaviour, error codes and reason strings are exactly what
- * they were before the core was split out. See config_core.hpp for the
+ * public API, behaviour and error codes are unchanged and the reason strings
+ * keep their words; the <file:line> tags report the true location of the
+ * code, which now is config_core.hpp. See config_core.hpp for the
  * token form and the rules R1 to R8.
  */
 
@@ -39,8 +40,6 @@ namespace cpl {
 
             static const char *Name() { return "config"; }
 
-            // The interface header the reason strings carry as their origin.
-            static const char *Origin() { return "config.hpp"; }
 
             // RFC 8037 writes "EdDSA" for both EdDSA algorithms; this
             // variant accepts only that name and writes only that name.

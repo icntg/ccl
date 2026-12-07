@@ -503,7 +503,7 @@ namespace cpl {
             typename Variant::PublicKey pk_{};       // the public key
         };
 
-        // A PKCS#10 certificate request (RFC 2986) with an Ed25519 key: the subject asks a
+        // A PKCS#10 certificate request (RFC 2986) with the variant's key: the subject asks a
         // CA for a certificate. Create builds it and signs certificationRequestInfo with
         // the private key of the subject, which is the proof that the writer holds the
         // key; the CA reads it with FromDer and checks that proof with Verify. The

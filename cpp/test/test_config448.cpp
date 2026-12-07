@@ -130,7 +130,7 @@ namespace {
         CHECK_MESSAGE(error.Reason.rfind("[X] config448: ", 0) == 0, error.Reason);
         CHECK_MESSAGE(error.Reason.find(std::string("rule R") + std::to_string(rule) + " ")
                               != std::string::npos, error.Reason);
-        CHECK_MESSAGE(error.Reason.find("config448.hpp:") != std::string::npos, error.Reason);
+        CHECK_MESSAGE(error.Reason.find("config_core.hpp:") != std::string::npos, error.Reason);
         return error;
     }
 

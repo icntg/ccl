@@ -125,18 +125,30 @@ namespace cpl {
                 return naion448_sign_verify(signature, publicKey.data(), message, size) == 0;
             }
 
-            // naion448::Errors::Sign / KeypairFromSeed. The values are written
-            // out because reading the static constexpr CodeDef members at
-            // runtime would ODR-use them (base.hpp).
+            // naion448::Errors::Sign / KeypairFromSeed. The functions return
+            // the enum values below, and the static_asserts bind those to the
+            // constants of naion448::Errors; neither side can drift silently.
+            // (The values are not read from the Errors members at runtime
+            // because that would ODR-use them, base.hpp.)
+            enum : int64_t {
+                kSignErrorCode   = (static_cast<int64_t>(7) << 32) | 1,
+                kDeriveErrorCode = (static_cast<int64_t>(7) << 32) | 3,
+            };
+
+            static_assert(kSignErrorCode == naion448::Errors::Sign.i64,
+                          "the sign error of cert448.hpp drifted from naion448::Errors");
+            static_assert(kDeriveErrorCode == naion448::Errors::KeypairFromSeed.i64,
+                          "the derive error of cert448.hpp drifted from naion448::Errors");
+
             static cpl::Error::CodeDef SignErrorCode() {
                 cpl::Error::CodeDef code{};
-                code.i64 = (static_cast<int64_t>(7) << 32) | 1;
+                code.i64 = kSignErrorCode;
                 return code;
             }
 
             static cpl::Error::CodeDef DeriveErrorCode() {
                 cpl::Error::CodeDef code{};
-                code.i64 = (static_cast<int64_t>(7) << 32) | 3;
+                code.i64 = kDeriveErrorCode;
                 return code;
             }
         };
