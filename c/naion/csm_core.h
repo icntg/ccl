@@ -39,6 +39,22 @@
  *   NAION_CSM_PROV(packet_kdf)(ekey, nonce, shared, xpk)
  *   NAION_CSM_PROV(session_kdf)(key, shared, client_xpk, server_xpk)
  *
+ * A provider whose key-exchange key cannot be derived from the identity key
+ * (a hybrid: identity signatures on one curve, key exchange on another, e.g.
+ * naionmix = Ed448 + X25519) may define NAION_CSM_PROV_STATIC_X_SEPARATE to
+ * 1 before including this file.  The engine then:
+ *   - requires one more provider primitive,
+ *       NAION_CSM_PROV(static_x_keypair)(xpk, xsk, seed)  static key pair
+ *     derived from the identity seed, and stops using pk_to_x / sk_to_x;
+ *   - transports the static public key next to the identity public key: it
+ *     becomes an extra client_create parameter, part of the c2s plaintext
+ *     prefix (CSM_CORE_CLIENT_ID_BYTES = identity pk + static x pk) and part
+ *     of the CA certificate (the CA signs both public keys);
+ *   - keeps the peer's static key in the same x cache, filled from the
+ *     transported bytes instead of a conversion.
+ * When the macro is not defined (or 0), everything below preprocesses to
+ * exactly the code of the single-curve providers.
+ *
  * The symmetric layer comes from naion.h (XChaCha20-Poly1305 AEAD), so the
  * AEAD key (32), nonce (24) and MAC (16) sizes are fixed for every provider.
  *
@@ -56,6 +72,13 @@
 #define CSM_CORE_NONCE_BYTES    naion_aead_xchacha20poly1305_ietf_NPUBBYTES
 #define CSM_CORE_MAC_BYTES      naion_aead_xchacha20poly1305_ietf_ABYTES
 #define CSM_CORE_AEAD_KEY_BYTES naion_aead_xchacha20poly1305_ietf_KEYBYTES
+#if NAION_CSM_PROV_STATIC_X_SEPARATE
+/* The c2s plaintext prefix carries the identity public key followed by the
+ * transported static key-exchange public key. */
+#define CSM_CORE_CLIENT_ID_BYTES (CSM_CORE_ED_PK_BYTES + CSM_CORE_X_PK_BYTES)
+#else
+#define CSM_CORE_CLIENT_ID_BYTES CSM_CORE_ED_PK_BYTES
+#endif
 
 #if NAION_CSM_LEVEL >= 3
 
@@ -263,11 +286,18 @@ static int NAION_CSM_SYM(cached_pk_to_x)(
         memmove(xpk, cache->x, CSM_CORE_X_PK_BYTES);
         return 0;
     }
+#if NAION_CSM_PROV_STATIC_X_SEPARATE
+    /* A separate static key cannot be recomputed from the identity key; an
+     * invalid cache means the peer key was never learnt. */
+    return 1;
+#else
     return NAION_CSM_PROV(pk_to_x)(xpk, ed_pk);
+#endif
 }
 
 /* Refresh the cache where a peer public key is written (create / learn).
  * A failed conversion just leaves the cache invalid. */
+#if !NAION_CSM_PROV_STATIC_X_SEPARATE
 static void NAION_CSM_SYM(fill_pk_to_x_cache)(
     NAION_CSM_SYM(x_cache) *cache,
     const uint8_t ed_pk[CSM_CORE_ED_PK_BYTES]) {
@@ -277,6 +307,19 @@ static void NAION_CSM_SYM(fill_pk_to_x_cache)(
         cache->valid = 1;
     }
 }
+#else
+/* Same, for a transported static public key: the cache stores the bytes as
+ * they arrived (no conversion exists), so it only fails on NULL pointers,
+ * which the callers have already rejected. */
+static void NAION_CSM_SYM(fill_pk_to_x_cache)(
+    NAION_CSM_SYM(x_cache) *cache,
+    const uint8_t ed_pk[CSM_CORE_ED_PK_BYTES],
+    const uint8_t xpk[CSM_CORE_X_PK_BYTES]) {
+    memmove(cache->x, xpk, CSM_CORE_X_PK_BYTES);
+    memmove(cache->source, ed_pk, CSM_CORE_ED_PK_BYTES);
+    cache->valid = 1;
+}
+#endif
 
 void NAION_CSM_SYM(client_wipe)(NAION_CSM_SYM(client) *client) {
     if (client != NULL) {
@@ -294,11 +337,20 @@ int NAION_CSM_SYM(client_create)(
     NAION_CSM_SYM(client) *client,
     const uint8_t ed_seed_client[CSM_CORE_SEED_BYTES],
     const uint8_t ed_public_key_server[CSM_CORE_ED_PK_BYTES]
+#if NAION_CSM_PROV_STATIC_X_SEPARATE
+    ,
+    const uint8_t x_public_key_server[CSM_CORE_X_PK_BYTES]
+#endif
 ) {
     int ret;
     if (client == NULL || ed_seed_client == NULL || ed_public_key_server == NULL) {
         return NAION_CSM_CONST(ERR_INVALID_ARGUMENT);
     }
+#if NAION_CSM_PROV_STATIC_X_SEPARATE
+    if (x_public_key_server == NULL) {
+        return NAION_CSM_CONST(ERR_INVALID_ARGUMENT);
+    }
+#endif
     memset(client, 0, sizeof(*client));
     memmove(client->ed_seed, ed_seed_client, CSM_CORE_SEED_BYTES);
     memmove(client->server_ed_public_key, ed_public_key_server, CSM_CORE_ED_PK_BYTES);
@@ -310,8 +362,19 @@ int NAION_CSM_SYM(client_create)(
     if (ret != 0) {
         return NAION_CSM_CONST(ERR_CRYPTO);
     }
+#if NAION_CSM_PROV_STATIC_X_SEPARATE
+    /* Own static key-exchange pair derived from the same seed. */
+    if (NAION_CSM_PROV(static_x_keypair)(client->static_xpk, client->static_xsk,
+                                         client->ed_seed) != 0) {
+        return NAION_CSM_CONST(ERR_CRYPTO);
+    }
+    NAION_CSM_SYM(fill_pk_to_x_cache)(&client->server_x_cache,
+                                      client->server_ed_public_key,
+                                      x_public_key_server);
+#else
     NAION_CSM_SYM(fill_pk_to_x_cache)(&client->server_x_cache,
                                       client->server_ed_public_key);
+#endif
     return NAION_CSM_CONST(OK);
 }
 
@@ -333,13 +396,20 @@ int NAION_CSM_SYM(server_create)(
     if (ret != 0) {
         return NAION_CSM_CONST(ERR_CRYPTO);
     }
+#if NAION_CSM_PROV_STATIC_X_SEPARATE
+    /* Own static key-exchange pair derived from the same seed. */
+    if (NAION_CSM_PROV(static_x_keypair)(server->static_xpk, server->static_xsk,
+                                         server->ed_seed) != 0) {
+        return NAION_CSM_CONST(ERR_CRYPTO);
+    }
+#endif
     server->client_public_key_initialized = 0;
     return NAION_CSM_CONST(OK);
 }
 
 size_t NAION_CSM_SYM(client_encrypt_size_ex)(size_t plaintext_len, int nonce_mode) {
     return (size_t) NAION_CSM_CONST(PACKET_OVERHEAD_EX)(nonce_mode) +
-           (size_t) CSM_CORE_ED_PK_BYTES +
+           (size_t) CSM_CORE_CLIENT_ID_BYTES +
            plaintext_len;
 }
 
@@ -369,7 +439,7 @@ size_t NAION_CSM_SYM(server_encrypt_size)(size_t plaintext_len) {
 
 size_t NAION_CSM_SYM(server_decrypt_max_plaintext_size_ex)(size_t packet_len, int nonce_mode) {
     const size_t fixed = (size_t) NAION_CSM_CONST(PACKET_OVERHEAD_EX)(nonce_mode) +
-                         (size_t) CSM_CORE_ED_PK_BYTES;
+                         (size_t) CSM_CORE_CLIENT_ID_BYTES;
     if (packet_len <= fixed) {
         return 0U;
     }
@@ -428,14 +498,19 @@ int NAION_CSM_SYM(client_encrypt_ex)(
     body = out_packet + CSM_CORE_SIGN_BYTES;
     memmove(body, session_xpk, CSM_CORE_X_PK_BYTES);
     body_payload = body + CSM_CORE_X_PK_BYTES;
-    body_payload_len = NAION_CSM_SYM(internal_nonce_field_bytes)(nonce_mode) + (size_t) CSM_CORE_MAC_BYTES + (size_t) CSM_CORE_ED_PK_BYTES + plaintext_len;
-    plain_payload_len = (size_t) CSM_CORE_ED_PK_BYTES + plaintext_len;
+    body_payload_len = NAION_CSM_SYM(internal_nonce_field_bytes)(nonce_mode) + (size_t) CSM_CORE_MAC_BYTES + (size_t) CSM_CORE_CLIENT_ID_BYTES + plaintext_len;
+    plain_payload_len = (size_t) CSM_CORE_CLIENT_ID_BYTES + plaintext_len;
     plain_payload = (uint8_t *) malloc(plain_payload_len);
     if (plain_payload == NULL) {
         goto __ERROR__;
     }
     memmove(plain_payload, client->ed_public_key, CSM_CORE_ED_PK_BYTES);
-    memmove(plain_payload + CSM_CORE_ED_PK_BYTES, plaintext, plaintext_len);
+#if NAION_CSM_PROV_STATIC_X_SEPARATE
+    /* The static public key travels right behind the identity public key. */
+    memmove(plain_payload + CSM_CORE_ED_PK_BYTES, client->static_xpk,
+            CSM_CORE_X_PK_BYTES);
+#endif
+    memmove(plain_payload + CSM_CORE_CLIENT_ID_BYTES, plaintext, plaintext_len);
     if (NAION_CSM_SYM(internal_seal)(
             plain_payload,
             plain_payload_len,
@@ -514,9 +589,14 @@ int NAION_CSM_SYM(client_decrypt_ex)(
                                        client->server_ed_public_key) != NAION_CSM_CONST(OK)) {
         return NAION_CSM_CONST(ERR_VERIFY_FAILED);
     }
+#if NAION_CSM_PROV_STATIC_X_SEPARATE
+    /* The static secret key is stored in the struct; no conversion exists. */
+    memmove(client_xsk, client->static_xsk, CSM_CORE_X_SK_BYTES);
+#else
     if (NAION_CSM_PROV(sk_to_x)(client_xsk, client->ed_secret_key) != 0) {
         goto __ERROR__;
     }
+#endif
     session_xpk = body;
     nonce_cipher = body + CSM_CORE_X_PK_BYTES;
     nonce_cipher_len = packet_len - (size_t) CSM_CORE_SIGN_BYTES - (size_t) CSM_CORE_X_PK_BYTES;
@@ -574,7 +654,7 @@ int NAION_CSM_SYM(server_decrypt_ex)(
                       (size_t) CSM_CORE_X_PK_BYTES +
                       nonce_field +
                       (size_t) CSM_CORE_MAC_BYTES +
-                      (size_t) CSM_CORE_ED_PK_BYTES;
+                      (size_t) CSM_CORE_CLIENT_ID_BYTES;
     const uint8_t *sig;
     const uint8_t *body;
     const uint8_t *session_xpk;
@@ -582,6 +662,9 @@ int NAION_CSM_SYM(server_decrypt_ex)(
     size_t nonce_cipher_len;
     uint8_t server_xsk[CSM_CORE_X_SK_BYTES];
     uint8_t client_ed_public_key[CSM_CORE_ED_PK_BYTES];
+#if NAION_CSM_PROV_STATIC_X_SEPARATE
+    uint8_t client_static_xpk[CSM_CORE_X_PK_BYTES];
+#endif
     uint8_t *opened_buf = NULL;
     size_t opened_cap = 0U;
     size_t opened_len = 0U;
@@ -599,9 +682,14 @@ int NAION_CSM_SYM(server_decrypt_ex)(
     if (out_plaintext_cap < NAION_CSM_SYM(server_decrypt_max_plaintext_size_ex)(packet_len, nonce_mode)) {
         return NAION_CSM_CONST(ERR_BUFFER_TOO_SMALL);
     }
+#if NAION_CSM_PROV_STATIC_X_SEPARATE
+    /* The static secret key is stored in the struct; no conversion exists. */
+    memmove(server_xsk, server->static_xsk, CSM_CORE_X_SK_BYTES);
+#else
     if (NAION_CSM_PROV(sk_to_x)(server_xsk, server->ed_secret_key) != 0) {
         goto __ERROR__;
     }
+#endif
     sig = packet;
     body = packet + CSM_CORE_SIGN_BYTES;
     session_xpk = body;
@@ -624,25 +712,35 @@ int NAION_CSM_SYM(server_decrypt_ex)(
             nonce_mode) != NAION_CSM_CONST(OK)) {
         goto __ERROR__;
     }
-    if (opened_len <= (size_t) CSM_CORE_ED_PK_BYTES) {
+    if (opened_len <= (size_t) CSM_CORE_CLIENT_ID_BYTES) {
         goto __ERROR__;
     }
 
     memmove(client_ed_public_key, opened_buf, CSM_CORE_ED_PK_BYTES);
+#if NAION_CSM_PROV_STATIC_X_SEPARATE
+    memmove(client_static_xpk, opened_buf + CSM_CORE_ED_PK_BYTES,
+            CSM_CORE_X_PK_BYTES);
+#endif
     if (NAION_CSM_SYM(internal_verify)(sig, body, packet_len - (size_t) CSM_CORE_SIGN_BYTES,
                                        client_ed_public_key) != NAION_CSM_CONST(OK)) {
         goto __ERROR__;
     }
     memmove(server->client_ed_public_key, client_ed_public_key, CSM_CORE_ED_PK_BYTES);
     server->client_public_key_initialized = 1;
+#if NAION_CSM_PROV_STATIC_X_SEPARATE
+    NAION_CSM_SYM(fill_pk_to_x_cache)(&server->client_x_cache,
+                                      server->client_ed_public_key,
+                                      client_static_xpk);
+#else
     NAION_CSM_SYM(fill_pk_to_x_cache)(&server->client_x_cache,
                                       server->client_ed_public_key);
+#endif
     memmove(
         out_plaintext,
-        opened_buf + CSM_CORE_ED_PK_BYTES,
-        opened_len - (size_t) CSM_CORE_ED_PK_BYTES
+        opened_buf + CSM_CORE_CLIENT_ID_BYTES,
+        opened_len - (size_t) CSM_CORE_CLIENT_ID_BYTES
     );
-    *out_plaintext_len = opened_len - (size_t) CSM_CORE_ED_PK_BYTES;
+    *out_plaintext_len = opened_len - (size_t) CSM_CORE_CLIENT_ID_BYTES;
     ret = NAION_CSM_CONST(OK);
     /* Fall through into the zeroing of the temporary secrets: the success
      * path must not leave them behind either (plan05 appendix C, problem 2).
@@ -655,6 +753,9 @@ __ERROR__:
         naion_memzero(opened_buf, opened_cap);
     }
     naion_memzero(client_ed_public_key, sizeof(client_ed_public_key));
+#if NAION_CSM_PROV_STATIC_X_SEPARATE
+    naion_memzero(client_static_xpk, sizeof(client_static_xpk));
+#endif
     naion_memzero(server_xsk, sizeof(server_xsk));
     if (opened_buf != NULL) {
         free(opened_buf);
@@ -809,6 +910,14 @@ int NAION_CSM_SYM(ca_client_create)(NAION_CSM_SYM(ca_client) *client,
     memmove(client->ca_ed_public_key, ca_ed_pk, CSM_CORE_ED_PK_BYTES);
     ret = NAION_CSM_PROV(seed_keypair)(
         client->ed_public_key, client->ed_secret_key, client->ed_seed);
+#if NAION_CSM_PROV_STATIC_X_SEPARATE
+    /* Own static key-exchange pair derived from the same seed. */
+    if (ret == 0 &&
+        NAION_CSM_PROV(static_x_keypair)(client->static_xpk, client->static_xsk,
+                                         client->ed_seed) != 0) {
+        ret = 1;
+    }
+#endif
     client->server_key_verified = 0;
     return (ret == 0) ? NAION_CSM_CONST(OK) : NAION_CSM_CONST(ERR_CRYPTO);
 }
@@ -825,6 +934,14 @@ int NAION_CSM_SYM(ca_server_create)(NAION_CSM_SYM(ca_server) *server,
     memmove(server->ca_signature, ca_signature, CSM_CORE_SIGN_BYTES);
     ret = NAION_CSM_PROV(seed_keypair)(
         server->ed_public_key, server->ed_secret_key, server->ed_seed);
+#if NAION_CSM_PROV_STATIC_X_SEPARATE
+    /* Own static key-exchange pair derived from the same seed. */
+    if (ret == 0 &&
+        NAION_CSM_PROV(static_x_keypair)(server->static_xpk, server->static_xsk,
+                                         server->ed_seed) != 0) {
+        ret = 1;
+    }
+#endif
     server->client_key_verified = 0;
     return (ret == 0) ? NAION_CSM_CONST(OK) : NAION_CSM_CONST(ERR_CRYPTO);
 }
@@ -846,8 +963,17 @@ int NAION_CSM_SYM(ca_handshake_response)(const NAION_CSM_SYM(ca_server) *server,
         return NAION_CSM_CONST(ERR_BUFFER_TOO_SMALL);
     }
     memmove(out_m1, server->ed_public_key, CSM_CORE_ED_PK_BYTES);
+#if NAION_CSM_PROV_STATIC_X_SEPARATE
+    /* The certificate carries the static key-exchange public key behind the
+     * identity public key; the CA signed both. */
+    memmove(out_m1 + CSM_CORE_ED_PK_BYTES, server->static_xpk,
+            CSM_CORE_X_PK_BYTES);
+    memmove(out_m1 + CSM_CORE_CLIENT_ID_BYTES,
+            server->ca_signature, CSM_CORE_SIGN_BYTES);
+#else
     memmove(out_m1 + CSM_CORE_ED_PK_BYTES,
             server->ca_signature, CSM_CORE_SIGN_BYTES);
+#endif
     *out_len = NAION_CSM_CONST(CA_CERT_BYTES);
     return NAION_CSM_CONST(OK);
 }
@@ -861,16 +987,22 @@ int NAION_CSM_SYM(ca_handshake_verify)(NAION_CSM_SYM(ca_client) *client,
         return NAION_CSM_CONST(ERR_INVALID_ARGUMENT);
     }
     if (NAION_CSM_SYM(internal_verify)(
-            m1 + CSM_CORE_ED_PK_BYTES,
+            m1 + CSM_CORE_CLIENT_ID_BYTES,
             m1,
-            CSM_CORE_ED_PK_BYTES,
+            CSM_CORE_CLIENT_ID_BYTES,
             client->ca_ed_public_key) != NAION_CSM_CONST(OK)) {
         return NAION_CSM_CONST(ERR_VERIFY_FAILED);
     }
     memmove(client->server_ed_public_key, m1, CSM_CORE_ED_PK_BYTES);
     client->server_key_verified = 1;
+#if NAION_CSM_PROV_STATIC_X_SEPARATE
+    NAION_CSM_SYM(fill_pk_to_x_cache)(&client->server_x_cache,
+                                      client->server_ed_public_key,
+                                      m1 + CSM_CORE_ED_PK_BYTES);
+#else
     NAION_CSM_SYM(fill_pk_to_x_cache)(&client->server_x_cache,
                                       client->server_ed_public_key);
+#endif
     return NAION_CSM_CONST(OK);
 }
 
@@ -926,6 +1058,10 @@ int NAION_CSM_SYM(ca_client_encrypt_ex)(NAION_CSM_SYM(ca_client) *client,
     memmove(view.ed_secret_key, client->ed_secret_key, CSM_CORE_ED_SK_BYTES);
     memmove(view.ed_public_key, client->ed_public_key, CSM_CORE_ED_PK_BYTES);
     memmove(view.server_ed_public_key, client->server_ed_public_key, CSM_CORE_ED_PK_BYTES);
+#if NAION_CSM_PROV_STATIC_X_SEPARATE
+    memmove(view.static_xpk, client->static_xpk, CSM_CORE_X_PK_BYTES);
+    memmove(view.static_xsk, client->static_xsk, CSM_CORE_X_SK_BYTES);
+#endif
     view.server_x_cache = client->server_x_cache;
     ret = NAION_CSM_SYM(client_encrypt_ex)(&view, plaintext, plaintext_len, out, out_cap, out_len,
                                            nonce_mode);
@@ -959,6 +1095,10 @@ int NAION_CSM_SYM(ca_client_decrypt_ex)(const NAION_CSM_SYM(ca_client) *client,
     memmove(view.ed_secret_key, client->ed_secret_key, CSM_CORE_ED_SK_BYTES);
     memmove(view.ed_public_key, client->ed_public_key, CSM_CORE_ED_PK_BYTES);
     memmove(view.server_ed_public_key, client->server_ed_public_key, CSM_CORE_ED_PK_BYTES);
+#if NAION_CSM_PROV_STATIC_X_SEPARATE
+    memmove(view.static_xpk, client->static_xpk, CSM_CORE_X_PK_BYTES);
+    memmove(view.static_xsk, client->static_xsk, CSM_CORE_X_SK_BYTES);
+#endif
     view.server_x_cache = client->server_x_cache;
     ret = NAION_CSM_SYM(client_decrypt_ex)(&view, packet, packet_len, out, out_cap, out_len,
                                            nonce_mode);
@@ -992,6 +1132,10 @@ int NAION_CSM_SYM(ca_server_encrypt_ex)(const NAION_CSM_SYM(ca_server) *server,
     memmove(view.ed_secret_key, server->ed_secret_key, CSM_CORE_ED_SK_BYTES);
     memmove(view.ed_public_key, server->ed_public_key, CSM_CORE_ED_PK_BYTES);
     memmove(view.client_ed_public_key, server->client_ed_public_key, CSM_CORE_ED_PK_BYTES);
+#if NAION_CSM_PROV_STATIC_X_SEPARATE
+    memmove(view.static_xpk, server->static_xpk, CSM_CORE_X_PK_BYTES);
+    memmove(view.static_xsk, server->static_xsk, CSM_CORE_X_SK_BYTES);
+#endif
     view.client_public_key_initialized = server->client_key_verified;
     view.client_x_cache = server->client_x_cache;
     ret = NAION_CSM_SYM(server_encrypt_ex)(&view, plaintext, plaintext_len, out, out_cap, out_len,
@@ -1020,6 +1164,10 @@ int NAION_CSM_SYM(ca_server_decrypt_ex)(NAION_CSM_SYM(ca_server) *server,
     memmove(view.ed_secret_key, server->ed_secret_key, CSM_CORE_ED_SK_BYTES);
     memmove(view.ed_public_key, server->ed_public_key, CSM_CORE_ED_PK_BYTES);
     memmove(view.client_ed_public_key, server->client_ed_public_key, CSM_CORE_ED_PK_BYTES);
+#if NAION_CSM_PROV_STATIC_X_SEPARATE
+    memmove(view.static_xpk, server->static_xpk, CSM_CORE_X_PK_BYTES);
+    memmove(view.static_xsk, server->static_xsk, CSM_CORE_X_SK_BYTES);
+#endif
     view.client_public_key_initialized = server->client_key_verified;
     view.client_x_cache = server->client_x_cache;
     ret = NAION_CSM_SYM(server_decrypt_ex)(&view, packet, packet_len, out, out_cap, out_len,
@@ -1096,6 +1244,15 @@ int NAION_CSM_SYM(sess_server_create)(
     memmove(server->ca_signature, ca_signature, CSM_CORE_SIGN_BYTES);
     ret = NAION_CSM_PROV(seed_keypair)(
         server->ed_public_key, server->ed_secret_key, server->ed_seed);
+#if NAION_CSM_PROV_STATIC_X_SEPARATE
+    /* The certificate inside SERVER_RESPONSE carries the static public key,
+     * so the server needs its static pair from the start. */
+    if (ret == 0 &&
+        NAION_CSM_PROV(static_x_keypair)(server->static_xpk, server->static_xsk,
+                                         server->ed_seed) != 0) {
+        ret = 1;
+    }
+#endif
     server->handshake_complete = 0;
     return (ret == 0) ? NAION_CSM_CONST(OK) : NAION_CSM_CONST(ERR_CRYPTO);
 }
@@ -1229,7 +1386,13 @@ int NAION_CSM_SYM(sess_server_handshake)(
     memmove(out_m1 + CSM_CORE_X_PK_BYTES, sig, CSM_CORE_SIGN_BYTES);
     memmove(out_m1 + CSM_CORE_X_PK_BYTES + CSM_CORE_SIGN_BYTES,
             server->ed_public_key, CSM_CORE_ED_PK_BYTES);
+#if NAION_CSM_PROV_STATIC_X_SEPARATE
+    /* The certificate embedded here is the CA certificate of 6.3: identity
+     * public key, static key-exchange public key, CA signature. */
     memmove(out_m1 + CSM_CORE_X_PK_BYTES + CSM_CORE_SIGN_BYTES + CSM_CORE_ED_PK_BYTES,
+            server->static_xpk, CSM_CORE_X_PK_BYTES);
+#endif
+    memmove(out_m1 + CSM_CORE_X_PK_BYTES + CSM_CORE_SIGN_BYTES + CSM_CORE_CLIENT_ID_BYTES,
             server->ca_signature, CSM_CORE_SIGN_BYTES);
 
     if (NAION_CSM_SYM(sess_derive_aead_key)(server->session_aead_key,
@@ -1279,15 +1442,16 @@ int NAION_CSM_SYM(sess_client_finish)(
     server_session_xpk = m1;
     server_sig = m1 + CSM_CORE_X_PK_BYTES;
     server_ed_pk = m1 + CSM_CORE_X_PK_BYTES + CSM_CORE_SIGN_BYTES;
-    ca_sig = m1 + CSM_CORE_X_PK_BYTES + CSM_CORE_SIGN_BYTES + CSM_CORE_ED_PK_BYTES;
+    ca_sig = m1 + CSM_CORE_X_PK_BYTES + CSM_CORE_SIGN_BYTES + CSM_CORE_CLIENT_ID_BYTES;
 
     if (naion_is_zero(server_session_xpk, CSM_CORE_X_PK_BYTES)) {
         return NAION_CSM_CONST(ERR_INVALID_ARGUMENT);
     }
-    /* CA -> server_ed_pk */
+    /* CA -> server_ed_pk (plus the static x pk when the provider transports
+     * one; the CA signed both public keys as one message). */
     if (NAION_CSM_SYM(internal_verify)(
             ca_sig,
-            server_ed_pk, CSM_CORE_ED_PK_BYTES,
+            server_ed_pk, CSM_CORE_CLIENT_ID_BYTES,
             client->ca_ed_public_key) != NAION_CSM_CONST(OK)) {
         return NAION_CSM_CONST(ERR_VERIFY_FAILED);
     }
@@ -1566,3 +1730,4 @@ int NAION_CSM_SYM(sess_server_decrypt)(
 #undef CSM_CORE_NONCE_BYTES
 #undef CSM_CORE_MAC_BYTES
 #undef CSM_CORE_AEAD_KEY_BYTES
+#undef CSM_CORE_CLIENT_ID_BYTES
