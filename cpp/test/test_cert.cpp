@@ -1398,6 +1398,39 @@ TEST_SUITE("cpl::cert") {
               == Stream(expectedValue.begin(), expectedValue.end()));
     }
 
+    TEST_CASE("a certificate request with an 8-order public key does not verify") {
+        // plan06 appendix C, problem 1: for a public key A of order 8 the choice
+        // R = [S]B + [t]A with t = x mod 8 satisfies the verification equation
+        // without any private key.  The self-signature below is such a forgery
+        // over exactly this request's certificationRequestInfo (R is the base
+        // point, S is 1), so the proof of possession has to reject the key
+        // itself, not only the equation.
+        const std::vector<uint8_t> eightOrderKey = Bytes({
+            0x26, 0xE8, 0x95, 0x8F, 0xC2, 0xB2, 0x27, 0xB0, 0x45, 0xC3, 0xF4,
+            0x89, 0xF2, 0xEF, 0x98, 0xF0, 0xD5, 0xDF, 0xAC, 0x05, 0xD3, 0xC6,
+            0x33, 0x39, 0xB1, 0x38, 0x02, 0x88, 0x6D, 0x53, 0xFC, 0x05,
+        });
+        // R = [1]B + [3]A, S = 1: the challenge of exactly this message makes
+        // x a multiple of 8 plus 3, so the equation holds without the key.
+        const std::vector<uint8_t> forged = Cat({
+            Bytes({0x98, 0x51, 0x9E, 0xAD, 0xF3, 0x5B, 0x99, 0x52, 0x33, 0xB5, 0x1B, 0x5C,
+                   0xD2, 0x3E, 0x9C, 0xC5, 0xA2, 0x8B, 0x63, 0x9B, 0x5A, 0x4A, 0xF0, 0xEC,
+                   0x90, 0x3C, 0xB9, 0x60, 0xD8, 0x1B, 0x78, 0x19}),
+            Bytes({0x01}), std::vector<uint8_t>(31, 0x00),          // S = 1
+        });
+        const std::vector<uint8_t> spki = Seq({Ed25519Algorithm(), BitString(eightOrderKey)});
+        const std::vector<uint8_t> info = Seq({Bytes({0x02, 0x01, 0x00}),
+                                               Name("cpl-test-device"), spki,
+                                               Tlv(0xA0, Bytes({}))});
+        const std::vector<uint8_t> request = Seq({info, Ed25519Algorithm(), BitString(forged)});
+
+        // The structure is complete and the sizes are right, so the request parses.
+        const auto parsed = Must(CertificateRequest::FromDer(request.data(), request.size()));
+        CHECK(parsed.Subject() == Name("cpl-test-device"));
+        // But the forged proof of possession does not verify.
+        ExpectFailure(parsed.Verify(), BadSignature, "verify failed");
+    }
+
     TEST_CASE("the CA issues a certificate from a request") {
         const OwnCa ca;
         const auto device = Must(PrivateKey::FromSeed(SeedOfLabel("device")));
