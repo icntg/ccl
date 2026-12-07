@@ -59,6 +59,7 @@ add_executable(ccl_test
     test/test_crypto.c
     test/test_codec.c
     test/test_naion448.c
+    test/test_naionmix.c
     test/cutest/cutest.c
 )
 target_link_libraries(ccl_test PRIVATE ccl_c)

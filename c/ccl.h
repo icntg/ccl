@@ -20,6 +20,7 @@
  *   vendor/cjson.h   cJSON (third party, MIT)
  *   naion/naion.h  naion: the CSM protocol and its primitives
  *   naion/naion448.h  naion448: the curve448 (Ed448/X448) variant of naion
+ *   naion/naionmix.h  naionmix: the hybrid variant (Ed448 identity + X25519 key exchange)
  */
 #ifndef CCL_H_BRAVERY_FORTUNE_HERBAL_DYNAMITE_SUNSHINE_MAGNIFICENT_JOURNEY
 #define CCL_H_BRAVERY_FORTUNE_HERBAL_DYNAMITE_SUNSHINE_MAGNIFICENT_JOURNEY
@@ -41,5 +42,6 @@
 
 #include "naion/naion.h"
 #include "naion/naion448.h"
+#include "naion/naionmix.h"
 
 #endif //CCL_H_BRAVERY_FORTUNE_HERBAL_DYNAMITE_SUNSHINE_MAGNIFICENT_JOURNEY
