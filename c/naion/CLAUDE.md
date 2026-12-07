@@ -147,6 +147,10 @@ API prefix: `naion_csm_sess_*`. Sizes: client hello 128 bytes, server response 1
 
 The Go and Python implementations do not cover naion448 yet. Until they are synchronized, naion448 cannot be used on nodes that must interoperate with them.
 
+## naionmix — the hybrid variant
+
+`naionmix.h` is the hybrid variant: identity signatures on Ed448, key exchange on X25519 ("mix" = two roles on two curves, not M3's parallel use). It reuses naion448's Ed448/SHAKE256 and naion's X25519 through the public APIs, so it must be included after both. The static X25519 key pair is derived from the identity seed (`static_xsk = SHAKE256("naionmix.csm.key" || seed)[0..32)`), and its public half travels next to the identity public key: an extra `naionmix_csm_client_create` parameter, part of the c2s plaintext prefix (89 bytes), and part of the CA certificate (203 bytes; the CA signs both public keys). The packet KDF ("naionmix.csm.kdf") and session KDF ("naionmix.sess.kdf") are SHAKE256 with their own labels. The engine is `csm_core.h` with `NAION_CSM_PROV_STATIC_X_SEPARATE = 1`; naion and naion448 never define that switch. Sizes: packet overhead 162/186, CA certificate 203, session handshake 203/349, session per-packet 154. See PROTOCOL.md → "混合变体（naionmix）" (test vectors included). The Go and Python implementations do not cover naionmix yet.
+
 ### Implementation Internals
 
 All cryptographic primitives in naion.h are **portable C** (no assembly, no SIMD intrinsics):

@@ -1,7 +1,8 @@
 # ccl 构建与测试
 
 ccl 分两层。`c/` 是 C 层，编成静态库 `ccl_c`。C 层的库都是头文件（`crypto.h`、`codec.h`、`sha256.h`、
-`hmac.h`、`rc4.h`、`buffer.h`、`naion/naion.h`、`naion/naion448.h`（curve448 变体），以及第三方的
+`hmac.h`、`rc4.h`、`buffer.h`、`naion/naion.h`、`naion/naion448.h`（curve448 变体）、
+`naion/naionmix.h`（混合变体：Ed448 身份签名 + X25519 密钥交换），以及第三方的
 `vendor/cjson.h` 和 `vendor/log.h`），`ccl.c`
 是唯一的源文件，它定义这些头文件的实现。`cpp/` 是 C++ 层：header-only 的公共库（Result API）加上它的
 测试。头文件用 `c/xxx.h` 引用 C 头文件，仓库根目录在头文件搜索路径里，目标链接 `ccl_c`。
@@ -45,7 +46,7 @@ ctest --test-dir build --output-on-failure
 | 路径 | 内容 |
 |---|---|
 | `c/` | C 层：各个头文件和入口 `ccl.c`。这一层可以单独构建 |
-| `c/naion/` | `naion.h`、`naion448.h`、25519 底层实现 `curve25519_core.h`（`naion.h` 内部包含）、共享的 CSM 引擎 `csm_core.h`、`PROTOCOL.md` 和 C 测试（含基准程序 `naion_bench`，它不是 ctest；每行约 0.4 秒，用 `--target naion_bench` 构建） |
+| `c/naion/` | `naion.h`、`naion448.h`、`naionmix.h`、25519 底层实现 `curve25519_core.h`（`naion.h` 内部包含）、共享的 CSM 引擎 `csm_core.h`、`PROTOCOL.md` 和 C 测试（含基准程序 `naion_bench`，它不是 ctest；每行约 0.4 秒，用 `--target naion_bench` 构建） |
 | `c/naion/tools/` | `gen_curve25519_tables.c`：重新生成 `curve25519_core.h` 内嵌的预计算表（平时不需要跑；输出的表必须与文件里的逐字节一致） |
 | `cpp/` | C++ 层：`base.hpp`、`strings.hpp`、`crypto.hpp`、`net.hpp`、`plugins.hpp` 等，`win32/`、`posix/`、`utility/` |
 | `cpp/naion/` | naion、base64、cert、der、pem 的 C++ 头文件 |
@@ -202,4 +203,5 @@ PATH="/c/home/dev/mingw64/bin:$PATH" ./build_gcc_w32/cpp/cpl_test.exe
 
 | `c/test/test_crypto.c`, `c/test/test_codec.c` | 数据块加解密的往返与篡改、base64 的三种形式、hex、长度编码的已知向量 | 全平台 |
 | `c/test/test_naion448.c` | naion448：SHAKE256 已知向量、Ed448/X448 的 RFC 向量与边界拒绝、密钥转换、CSM/CA/SESSION 往返、篡改、共存互斥、确定性测试向量 | 全平台 |
+| `c/test/test_naionmix.c` | naionmix：静态密钥派生、CA 签名辅助函数、CSM/CA/SESSION 往返、篡改、错误静态公钥、参数检查、三变体共存互斥、确定性测试向量 | 全平台 |
 | `c/naion/test/test.c` | naion 自带的测试程序 | 全平台 |

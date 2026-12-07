@@ -1,7 +1,8 @@
 /*
  * bench_naion.c - permanent micro-benchmark: naion (Ed25519/X25519) against
- * naion448 (Ed448/X448).  It calls the public API only.  The RNG provider is
- * a fixed PRNG, so both variants pay the same cost for random numbers.
+ * naion448 (Ed448/X448) and naionmix (Ed448/X25519).  It calls the public
+ * API only.  The RNG provider is a fixed PRNG, so all variants pay the same
+ * cost for random numbers.
  *
  * Each row auto-calibrates to about 0.4 s and prints the average time.
  * Build target: naion_bench (see c/CMakeLists.txt).
@@ -19,6 +20,7 @@
 
 #define NAION_IMPLEMENTATION
 #define NAION448_IMPLEMENTATION
+#define NAIONMIX_IMPLEMENTATION
 #define CCL_IMPLEMENTATION
 #include "../../ccl.h"
 
@@ -98,6 +100,8 @@ static naion_csm_client cli19;
 static naion_csm_server srv19;
 static naion448_csm_client cli448;
 static naion448_csm_server srv448;
+static naionmix_csm_client climix;
+static naionmix_csm_server srvmix;
 static uint8_t pkt[2048], buf[2048];
 static size_t len, plen;
 
@@ -132,6 +136,14 @@ static int op_csm_s2c_448(void) {
     if (naion448_csm_server_encrypt(&srv448, msg, sizeof(msg), pkt, sizeof(pkt), &len) != 0) return 1;
     return naion448_csm_client_decrypt(&cli448, pkt, len, buf, sizeof(buf), &plen);
 }
+static int op_csm_c2s_mix(void) {
+    if (naionmix_csm_client_encrypt(&climix, msg, sizeof(msg), pkt, sizeof(pkt), &len) != 0) return 1;
+    return naionmix_csm_server_decrypt(&srvmix, pkt, len, buf, sizeof(buf), &plen);
+}
+static int op_csm_s2c_mix(void) {
+    if (naionmix_csm_server_encrypt(&srvmix, msg, sizeof(msg), pkt, sizeof(pkt), &len) != 0) return 1;
+    return naionmix_csm_client_decrypt(&climix, pkt, len, buf, sizeof(buf), &plen);
+}
 
 int main(void) {
     size_t i;
@@ -162,12 +174,17 @@ int main(void) {
     rc |= naion_csm_server_create(&srv19, seed_s);
     rc |= naion448_csm_client_create(&cli448, seed_c, kp448s.public_key);
     rc |= naion448_csm_server_create(&srv448, seed_s);
+    rc |= naionmix_csm_server_create(&srvmix, seed_s);
+    if (rc == 0) {
+        rc = naionmix_csm_client_create(&climix, seed_c, srvmix.ed_public_key,
+                                        srvmix.static_xpk);
+    }
     if (rc != 0) {
         printf("setup failed: %d\n", rc);
         return 1;
     }
     /* The server learns the client key from the first packet. */
-    if (op_csm_c2s_19() != 0 || op_csm_c2s_448() != 0) {
+    if (op_csm_c2s_19() != 0 || op_csm_c2s_448() != 0 || op_csm_c2s_mix() != 0) {
         printf("warm-up packet failed\n");
         return 1;
     }
@@ -185,7 +202,9 @@ int main(void) {
     run("Ed448  verify", op_verify_448);
     run("CSM c2s 19 (enc+dec)", op_csm_c2s_19);
     run("CSM c2s 448 (enc+dec)", op_csm_c2s_448);
+    run("CSM c2s mix (enc+dec)", op_csm_c2s_mix);
     run("CSM s2c 19 (enc+dec)", op_csm_s2c_19);
     run("CSM s2c 448 (enc+dec)", op_csm_s2c_448);
+    run("CSM s2c mix (enc+dec)", op_csm_s2c_mix);
     return 0;
 }
