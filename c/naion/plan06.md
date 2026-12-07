@@ -432,7 +432,7 @@ n255_gf_mul(p->t, p->x, p->y);
 
 ### 9.2 回归门槛
 
-- `naion_test` 的全部测试通过（`test.c` 现在有 166 个 `TEST_BEGIN`）。
+- `naion_test` 的全部测试通过（`test.c` 在 2026-12-07 的 H2 修复后有 173 个 `TEST_BEGIN`，不含宏定义行；验收当时是 166 个）。
 - `ccl_test` 和 `cpl_test` 全部通过。
 - `test_csm_cross_language_vectors` 覆盖的跨语言向量逐字节不变。
 

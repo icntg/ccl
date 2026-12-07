@@ -18,6 +18,9 @@
 #include <string.h>
 #include <limits.h>
 
+/* The fixed RFC 8032 section 7.1 / RFC 7748 test vectors (plan06 9.1). */
+#include "vectors_rfc25519.h"
+
 /* ========================================================================= */
 /* Test framework primitives                                                  */
 /* ========================================================================= */
@@ -2712,6 +2715,266 @@ static int test_ed25519_small_order_forged(void)
             pk[31] = (unsigned char) ((pk[31] & 0x7fU) | (sign << 7));
             CHECK_ERR(naion_sign_ed25519_verify_detached(forged, msg, 16, pk));
         }
+    }
+    TEST_END();
+}
+
+/* ---- 3H. Fixed RFC vectors (plan06 9.1) ------------------------------- */
+
+/* The five RFC 8032 section 7.1 vectors. RFC8032_TV1_MSG is a one-byte
+ * dummy array for the empty message; msg_len is authoritative. */
+static const struct {
+    const unsigned char *seed;
+    const unsigned char *pk;
+    const unsigned char *msg;
+    size_t               msg_len;
+    const unsigned char *sig;
+} g_rfc8032_tv[] = {
+    { RFC8032_TV1_SEED, RFC8032_TV1_PK, RFC8032_TV1_MSG, 0,
+      RFC8032_TV1_SIG },
+    { RFC8032_TV2_SEED, RFC8032_TV2_PK, RFC8032_TV2_MSG, 1,
+      RFC8032_TV2_SIG },
+    { RFC8032_TV3_SEED, RFC8032_TV3_PK, RFC8032_TV3_MSG, 2,
+      RFC8032_TV3_SIG },
+    { RFC8032_TV4_SEED, RFC8032_TV4_PK, RFC8032_TV4_MSG, 1023,
+      RFC8032_TV4_SIG },
+    { RFC8032_TV5_SEED, RFC8032_TV5_PK, RFC8032_TV5_MSG, 64,
+      RFC8032_TV5_SIG }
+};
+
+/* T3.46a: sign and verify the five RFC 8032 section 7.1 vectors. */
+static int test_ed25519_rfc8032_vectors(void)
+{
+    size_t i;
+
+    TEST_BEGIN("test_ed25519_rfc8032_vectors");
+    for (i = 0; i < sizeof g_rfc8032_tv / sizeof g_rfc8032_tv[0]; i++) {
+        unsigned char       pk[32], sk[64], sig[64];
+        unsigned long long  siglen = 0;
+
+        CHECK_OK(naion_sign_ed25519_seed_keypair(pk, sk, g_rfc8032_tv[i].seed));
+        CHECK(naion_memcmp(pk, g_rfc8032_tv[i].pk, 32) == 0);
+        CHECK_OK(naion_sign_ed25519_detached(
+            sig, &siglen, g_rfc8032_tv[i].msg,
+            (unsigned long long) g_rfc8032_tv[i].msg_len, sk));
+        CHECK(siglen == 64);
+        CHECK(naion_memcmp(sig, g_rfc8032_tv[i].sig, 64) == 0);
+        CHECK_OK(naion_sign_ed25519_verify_detached(
+            g_rfc8032_tv[i].sig, g_rfc8032_tv[i].msg,
+            (unsigned long long) g_rfc8032_tv[i].msg_len,
+            g_rfc8032_tv[i].pk));
+    }
+    TEST_END();
+}
+
+/* T3.46b: negative Ed25519 cases - a non-canonical S, non-canonical R and
+ * A encodings, and a flip of every single signature byte. */
+static int test_ed25519_rfc8032_negative(void)
+{
+    /* the group order L in little-endian; S must be strictly below it */
+    static const unsigned char L_le[32] = {
+        0xed, 0xd3, 0xf5, 0x5c, 0x1a, 0x63, 0x12, 0x58,
+        0xd6, 0x9c, 0xf7, 0xa2, 0xde, 0xf9, 0xde, 0x14,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10
+    };
+    /* p + 9: at least p, top bit clear, so it is a non-canonical encoding */
+    static const unsigned char p_plus_9[32] = {
+        0xf6, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f
+    };
+    unsigned char sig[64], pk[32], save[32];
+    size_t        i;
+
+    TEST_BEGIN("test_ed25519_rfc8032_negative");
+    memcpy(sig, RFC8032_TV2_SIG, 64);
+    memcpy(pk, RFC8032_TV2_PK, 32);
+    CHECK_OK(naion_sign_ed25519_verify_detached(sig, RFC8032_TV2_MSG, 1, pk));
+
+    /* S = L is not canonical (S < L is required) */
+    memcpy(save, sig + 32, 32);
+    memcpy(sig + 32, L_le, 32);
+    CHECK_ERR(naion_sign_ed25519_verify_detached(sig, RFC8032_TV2_MSG, 1, pk));
+    /* S = L - 1 is canonical again but no longer satisfies the equation */
+    sig[32] = (unsigned char) (sig[32] - 1U);
+    CHECK_ERR(naion_sign_ed25519_verify_detached(sig, RFC8032_TV2_MSG, 1, pk));
+    memcpy(sig + 32, save, 32);
+
+    /* a non-canonical R encoding (y >= p) */
+    memcpy(save, sig, 32);
+    memcpy(sig, p_plus_9, 32);
+    CHECK_ERR(naion_sign_ed25519_verify_detached(sig, RFC8032_TV2_MSG, 1, pk));
+    memcpy(sig, save, 32);
+
+    /* a non-canonical A encoding (y >= p) */
+    memcpy(save, pk, 32);
+    memcpy(pk, p_plus_9, 32);
+    CHECK_ERR(naion_sign_ed25519_verify_detached(sig, RFC8032_TV2_MSG, 1, pk));
+    memcpy(pk, save, 32);
+
+    /* flipping any single byte of any vector's signature breaks it */
+    for (i = 0; i < sizeof g_rfc8032_tv / sizeof g_rfc8032_tv[0]; i++) {
+        size_t b;
+
+        memcpy(sig, g_rfc8032_tv[i].sig, 64);
+        for (b = 0; b < 64; b++) {
+            sig[b] ^= 0xffU;
+            CHECK_ERR(naion_sign_ed25519_verify_detached(
+                sig, g_rfc8032_tv[i].msg,
+                (unsigned long long) g_rfc8032_tv[i].msg_len,
+                g_rfc8032_tv[i].pk));
+            sig[b] ^= 0xffU;
+        }
+    }
+    TEST_END();
+}
+
+/* T3.46c: the two fixed RFC 7748 section 5.2 vectors and the section 6.1
+ * Diffie-Hellman vector. */
+static int test_scalarmult_rfc7748_vectors(void)
+{
+    unsigned char q[32];
+
+    TEST_BEGIN("test_scalarmult_rfc7748_vectors");
+    CHECK_OK(naion_scalarmult_curve25519(q, RFC7748_X_V1_K, RFC7748_X_V1_U));
+    CHECK(naion_memcmp(q, RFC7748_X_V1_R, 32) == 0);
+    CHECK_OK(naion_scalarmult_curve25519(q, RFC7748_X_V2_K, RFC7748_X_V2_U));
+    CHECK(naion_memcmp(q, RFC7748_X_V2_R, 32) == 0);
+
+    CHECK_OK(naion_scalarmult_curve25519_base(q, RFC7748_DH_A_SK));
+    CHECK(naion_memcmp(q, RFC7748_DH_A_PK, 32) == 0);
+    CHECK_OK(naion_scalarmult_curve25519_base(q, RFC7748_DH_B_SK));
+    CHECK(naion_memcmp(q, RFC7748_DH_B_PK, 32) == 0);
+    CHECK_OK(naion_scalarmult_curve25519(q, RFC7748_DH_A_SK, RFC7748_DH_B_PK));
+    CHECK(naion_memcmp(q, RFC7748_DH_K, 32) == 0);
+    CHECK_OK(naion_scalarmult_curve25519(q, RFC7748_DH_B_SK, RFC7748_DH_A_PK));
+    CHECK(naion_memcmp(q, RFC7748_DH_K, 32) == 0);
+    TEST_END();
+}
+
+/* T3.46d: the iterated RFC 7748 section 5.2 test. k and u start as 9, and
+ * each iteration sets k = X25519(k, u) and u = old k. The RFC gives the
+ * value of k after 1 and after 1000 iterations. */
+static int test_scalarmult_rfc7748_iterated(void)
+{
+    unsigned char k[32], u[32], t[32];
+    int           i;
+
+    TEST_BEGIN("test_scalarmult_rfc7748_iterated");
+    memcpy(k, RFC7748_X_ITER_START, 32);
+    memcpy(u, RFC7748_X_ITER_START, 32);
+    for (i = 1; i <= 1000; i++) {
+        CHECK_OK(naion_scalarmult_curve25519(t, k, u));
+        memcpy(u, k, 32);
+        memcpy(k, t, 32);
+        if (i == 1) {
+            CHECK(naion_memcmp(k, RFC7748_X_ITER_1, 32) == 0);
+        }
+    }
+    CHECK(naion_memcmp(k, RFC7748_X_ITER_1000, 32) == 0);
+    TEST_END();
+}
+
+/* T3.46e: negative X25519 cases - the seven blacklisted u-coordinates,
+ * the masked high bit, and a non-canonical u-coordinate. */
+static int test_scalarmult_rfc7748_negative(void)
+{
+    /* the seven small-order u-coordinates of the library blacklist */
+    static const unsigned char blacklist[7][32] = {
+        { 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+          0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+        { 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+          0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+        { 0xe0, 0xeb, 0x7a, 0x7c, 0x3b, 0x41, 0xb8, 0xae,
+          0x16, 0x56, 0xe3, 0xfa, 0xf1, 0x9f, 0xc4, 0x6a,
+          0xda, 0x09, 0x8d, 0xeb, 0x9c, 0x32, 0xb1, 0xfd,
+          0x86, 0x62, 0x05, 0x16, 0x5f, 0x49, 0xb8, 0x00 },
+        { 0x5f, 0x9c, 0x95, 0xbc, 0xa3, 0x50, 0x8c, 0x24,
+          0xb1, 0xd0, 0xb1, 0x55, 0x9c, 0x83, 0xef, 0x5b,
+          0x04, 0x44, 0x5c, 0xc4, 0x58, 0x1c, 0x8e, 0x86,
+          0xd8, 0x22, 0x4e, 0xdd, 0xd0, 0x9f, 0x11, 0x57 },
+        { 0xec, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+          0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+          0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+          0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f },
+        { 0xed, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+          0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+          0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+          0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f },
+        { 0xee, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+          0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+          0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+          0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f }
+    };
+    static const unsigned char u9[32]    = { 9 };
+    static const unsigned char u_p9[32]  = {
+        /* p + 9, reduced by the ladder to u = 9 */
+        0xf6, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f
+    };
+    unsigned char sk[32], u_hi[32], q[32], q2[32];
+    size_t        i;
+
+    TEST_BEGIN("test_scalarmult_rfc7748_negative");
+    derive_key(sk, 32, "rfc-neg");
+    for (i = 0; i < 7; i++) {
+        CHECK_ERR(naion_scalarmult_curve25519(q, sk, blacklist[i]));
+    }
+
+    /* the high bit of u is masked before use: setting it changes nothing */
+    memcpy(u_hi, u9, 32);
+    u_hi[31] = (unsigned char) (u_hi[31] | 0x80U);
+    CHECK_OK(naion_scalarmult_curve25519(q, sk, u9));
+    CHECK_OK(naion_scalarmult_curve25519(q2, sk, u_hi));
+    CHECK(naion_memcmp(q, q2, 32) == 0);
+
+    /* a non-canonical u (>= p) is reduced to u mod p first */
+    CHECK_OK(naion_scalarmult_curve25519(q2, sk, u_p9));
+    CHECK(naion_memcmp(q, q2, 32) == 0);
+    TEST_END();
+}
+
+/* T3.46f: for 1000 random scalars the comb-based base multiplication must
+ * agree with the ladder applied to the base point u = 9. */
+static int test_scalarmult_base_equivalence(void)
+{
+    static const unsigned char u9[32] = { 9 };
+    unsigned char n[32], q1[32], q2[32];
+    int           i;
+
+    TEST_BEGIN("test_scalarmult_base_equivalence");
+    derive_key(n, 32, "base-eq");
+    for (i = 0; i < 1000; i++) {
+        n[0] = (unsigned char) (i & 0xff);
+        n[1] = (unsigned char) ((i >> 8) & 0xff);
+        CHECK_OK(naion_scalarmult_curve25519_base(q1, n));
+        CHECK_OK(naion_scalarmult_curve25519(q2, n, u9));
+        CHECK(naion_memcmp(q1, q2, 32) == 0);
+    }
+    TEST_END();
+}
+
+/* T3.46g: for 1000 random seeds the X25519 public key derived from the
+ * Ed25519 public key must equal base * converted private key. */
+static int test_ed25519_curve25519_consistency_1000(void)
+{
+    unsigned char seed[32], sk[64], pk[32], xsk[32], xpk[32], base_xpk[32];
+    int           i;
+
+    TEST_BEGIN("test_ed25519_curve25519_consistency_1000");
+    derive_key(seed, 32, "conv-1k");
+    for (i = 0; i < 1000; i++) {
+        seed[0] = (unsigned char) (i & 0xff);
+        seed[1] = (unsigned char) ((i >> 8) & 0xff);
+        CHECK_OK(naion_sign_ed25519_seed_keypair(pk, sk, seed));
+        CHECK_OK(naion_sign_ed25519_sk_to_curve25519(xsk, sk));
+        CHECK_OK(naion_sign_ed25519_pk_to_curve25519(xpk, pk));
+        CHECK_OK(naion_scalarmult_curve25519_base(base_xpk, xsk));
+        CHECK(naion_memcmp(xpk, base_xpk, 32) == 0);
     }
     TEST_END();
 }
@@ -5948,6 +6211,13 @@ int main(int argc, char **argv)
     RUN(test_ed25519_errors);
     RUN(test_ed25519_small_order);
     RUN(test_ed25519_small_order_forged);
+    RUN(test_ed25519_rfc8032_vectors);
+    RUN(test_ed25519_rfc8032_negative);
+    RUN(test_scalarmult_rfc7748_vectors);
+    RUN(test_scalarmult_rfc7748_iterated);
+    RUN(test_scalarmult_rfc7748_negative);
+    RUN(test_scalarmult_base_equivalence);
+    RUN(test_ed25519_curve25519_consistency_1000);
     RUN(test_csm_init);
     RUN(test_csm_client_create_wipe);
     RUN(test_csm_server_create_wipe);
