@@ -492,6 +492,10 @@ namespace cpl {
 
             void Wipe() {
                 naion_memzero(secret_.data(), secret_.size());
+                // The signing key holds the secret material as well (the seed
+                // is part of naion's 64 byte key, naion448_keypair holds the
+                // 57 byte secret key), so it has to go too.
+                naion_memzero(&signingKey_, sizeof(signingKey_));
             }
 
             typename Variant::Secret secret_{};      // what the PKCS#8 form stores

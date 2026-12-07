@@ -18,6 +18,7 @@
 #include "../naion/der.hpp"
 #include "../naion/naion448.hpp"
 #include "../naion/cert448.hpp"
+#include "../naion/cert.hpp"
 #include "cert_test_util.hpp"
 
 #include <algorithm>
@@ -116,6 +117,34 @@ namespace {
 
     static std::vector<uint8_t> KeyBytes() {
         return ToVector(kValidCertPublicKey, sizeof(kValidCertPublicKey));
+    }
+
+    // The number of non-zero octets (for the wipe test below).
+    static size_t CountNonZero(const void *data, const size_t size) {
+        const unsigned char *bytes = static_cast<const unsigned char *>(data);
+        size_t out = 0;
+        for (size_t i = 0; i < size; i++) {
+            if (bytes[i] != 0) {
+                out++;
+            }
+        }
+        return out;
+    }
+
+    // The first occurrence of needle in hay, or null (for the wipe test below).
+    static const void *FindBytes(const void *hay, const size_t haySize,
+                                 const void *needle, const size_t needleSize) {
+        const unsigned char *h = static_cast<const unsigned char *>(hay);
+        const unsigned char *n = static_cast<const unsigned char *>(needle);
+        if (needleSize == 0 || haySize < needleSize) {
+            return nullptr;
+        }
+        for (size_t i = 0; i + needleSize <= haySize; i++) {
+            if (std::memcmp(h + i, n, needleSize) == 0) {
+                return h + i;
+            }
+        }
+        return nullptr;
     }
 
     // A certificate with the defaults of cert_test_util.hpp: the valid intermediate
@@ -1275,6 +1304,75 @@ TEST_SUITE("cpl::cert448") {
         CHECK(parsed.Subject() == Stream(subject.begin(), subject.end()));
         // But no signature can belong to the degenerate key.
         ExpectFailure(parsed.Verify(), BadSignature, "verify failed");
+    }
+
+    TEST_CASE("a destroyed or moved private key leaves only its public key behind") {
+        // plan07 appendix D, problem 1: Wipe() has to clear the signing key as
+        // well as the stored secret, or the key material stays in the dead
+        // object until the memory is reused.  The check copies a key into a
+        // filled buffer with placement new, then destroys it or moves from it,
+        // and counts what is left (the method of D.7).  It covers both
+        // variants, so test_cert.cpp keeps its case count.
+        const auto storedSecretOf = [](const cpl::cert::PrivateKey &key) {
+            const naion::ESD stored = key.Seed();  // a copy: bind it before iterating
+            return std::vector<uint8_t>(stored.begin(), stored.end());
+        };
+        const auto storedSecretOf448 = [](const cpl::cert448::PrivateKey &key) {
+            const naion448::ESK stored = key.SecretKey();
+            return std::vector<uint8_t>(stored.begin(), stored.end());
+        };
+        naion::ESD seed25519{};
+        for (size_t i = 0; i < seed25519.size(); i++) {
+            seed25519[i] = static_cast<uint8_t>(i + 0x41);
+        }
+        naion448::ESD seed448{};
+        for (size_t i = 0; i < seed448.size(); i++) {
+            seed448[i] = static_cast<uint8_t>(i + 0x71);
+        }
+
+        for (int mode = 0; mode < 2; mode++) {
+            INFO((mode == 0 ? "the destroyed object" : "the moved-from object"));
+            {
+                const auto live = Must(cpl::cert::PrivateKey::FromSeed(seed25519));
+                const std::vector<uint8_t> secret = storedSecretOf(live);
+                const size_t publicNonZero = CountNonZero(live.PublicKey().data(),
+                                                          live.PublicKey().size());
+                alignas(cpl::cert::PrivateKey) unsigned char
+                    buffer[sizeof(cpl::cert::PrivateKey)];
+                std::memset(buffer, 0xA5, sizeof(buffer));
+                new (buffer) cpl::cert::PrivateKey(live);
+                if (mode == 0) {
+                    reinterpret_cast<cpl::cert::PrivateKey *>(buffer)->~PrivateKey();
+                } else {
+                    cpl::cert::PrivateKey moved(
+                        std::move(*reinterpret_cast<cpl::cert::PrivateKey *>(buffer)));
+                    CHECK(moved.PublicKey() == live.PublicKey());
+                }
+                CHECK(CountNonZero(buffer, sizeof(buffer)) == publicNonZero);
+                CHECK(FindBytes(buffer, sizeof(buffer), secret.data(), secret.size())
+                      == nullptr);
+            }
+            {
+                const auto live = Must(cpl::cert448::PrivateKey::FromSeed(seed448));
+                const std::vector<uint8_t> secret = storedSecretOf448(live);
+                const size_t publicNonZero = CountNonZero(live.PublicKey().data(),
+                                                          live.PublicKey().size());
+                alignas(cpl::cert448::PrivateKey) unsigned char
+                    buffer[sizeof(cpl::cert448::PrivateKey)];
+                std::memset(buffer, 0xA5, sizeof(buffer));
+                new (buffer) cpl::cert448::PrivateKey(live);
+                if (mode == 0) {
+                    reinterpret_cast<cpl::cert448::PrivateKey *>(buffer)->~PrivateKey();
+                } else {
+                    cpl::cert448::PrivateKey moved(
+                        std::move(*reinterpret_cast<cpl::cert448::PrivateKey *>(buffer)));
+                    CHECK(moved.PublicKey() == live.PublicKey());
+                }
+                CHECK(CountNonZero(buffer, sizeof(buffer)) == publicNonZero);
+                CHECK(FindBytes(buffer, sizeof(buffer), secret.data(), secret.size())
+                      == nullptr);
+            }
+        }
     }
 
     TEST_CASE("the CA issues a certificate from a request") {
