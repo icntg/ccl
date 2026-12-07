@@ -10,8 +10,10 @@
 // The SEH crash handler of doctest calls SetThreadStackGuarantee, which Windows
 // XP does not have (the loader refuses the whole program with 0xC0000139). The
 // v141_xp toolset defines _USING_V110_SDK71_; only that build leaves the crash
-// handler out, so the suite runs on XP as well.
-#if defined(_USING_V110_SDK71_)
+// handler out, so the suite runs on XP as well. BUILD.md also passes the macro
+// on the command line for the same reason - the guard keeps the redefinition
+// warning C4005 away.
+#if defined(_USING_V110_SDK71_) && !defined(DOCTEST_CONFIG_NO_WINDOWS_SEH)
 #define DOCTEST_CONFIG_NO_WINDOWS_SEH
 #endif
 #include "../vendor/doctest/doctest.hpp"
